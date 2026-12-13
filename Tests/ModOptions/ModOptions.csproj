@@ -8,5 +8,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Source/OptionRules.cs" Link="OptionRules.cs" />
+    <Compile Include="../../Source/TextEditBuffer.cs" Link="TextEditBuffer.cs" />
+    <Compile Include="../../Source/TextEditError.cs" Link="TextEditError.cs" />
+    <Compile Include="../../Source/TextKeyRepeat.cs" Link="TextKeyRepeat.cs" />
+    <Compile Include="../../Source/StickDirectionFilter.cs" Link="StickDirectionFilter.cs" />
+    <Compile Include="../../Source/TextCaretBlink.cs" Link="TextCaretBlink.cs" />
   </ItemGroup>
 </Project>

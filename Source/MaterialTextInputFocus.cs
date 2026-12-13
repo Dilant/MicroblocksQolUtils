@@ -62,7 +62,11 @@ internal static class MaterialTextInputFocus {
         && rawCurrentState.IsKeyDown(key)
         && rawPreviousState.IsKeyUp(key);
 
-    public static Keys[] GetPressedKeys() => rawCurrentState.GetPressedKeys();
+    public static bool Down(Keys key) => key != Keys.None && rawCurrentState.IsKeyDown(key);
+
+    public static bool ControlDown => Down(Keys.LeftControl) || Down(Keys.RightControl);
+
+    public static bool ShiftDown => Down(Keys.LeftShift) || Down(Keys.RightShift);
 
     private static void KeyboardUpdate(
         On.Monocle.MInput.KeyboardData.orig_Update orig,

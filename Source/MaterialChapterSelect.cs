@@ -53,6 +53,7 @@ public sealed class MaterialChapterSelect : Oui, IMaterialAcrylicPage {
     private string TouchContext => $"chapters:{selectedLevelSet}:{searchText}";
     private string imeText = "";
     private bool searchFocused;
+    private readonly TextCaretBlink searchBlink = new();
 
     public bool SuppressNormalRender { get; set; }
 
@@ -124,6 +125,7 @@ public sealed class MaterialChapterSelect : Oui, IMaterialAcrylicPage {
         cardScroll.Update(MaxCardScroll(layout));
         levelSetScroll.Update(MaxLevelSetScroll(layout));
         ease = Calc.Approach(ease, display ? 1f : 0f, Engine.DeltaTime * 7f);
+        searchBlink.Advance(Engine.DeltaTime);
         UpdateInteractions(layout);
         if (Focused && display) UpdateInput();
         base.Update();
@@ -306,10 +308,7 @@ public sealed class MaterialChapterSelect : Oui, IMaterialAcrylicPage {
             string levelSet = area.LevelSet ?? "Celeste";
             string title = CleanName(area.Name, sid);
             string levelSetTitle = levelSet == "Celeste" ? "Celeste" : Dialog.CleanLevelSet(levelSet);
-            // GetCollabNameForSID also recognizes special collab maps such as the prologue,
-            // which CollabUtils2 intentionally excludes from IsCollabLobby. Group by the
-            // collab root for every SID so the lobby, its maps, gyms, and prologue stay in
-            // one tab.
+            // Group special collab SIDs by their collab root.
             string? collabName = CollabUtils2Bridge.GetCollabName(sid);
             string groupId = string.IsNullOrWhiteSpace(collabName) ? levelSet : collabName;
             string groupTitle = string.IsNullOrWhiteSpace(collabName)
@@ -497,19 +496,14 @@ public sealed class MaterialChapterSelect : Oui, IMaterialAcrylicPage {
         Logger.Log(LogLevel.Info, "MicroblocksQolUtils/ChapterSelect",
             $"Selected {entry.Sid} area={entry.Area.ID} levelSet={entry.LevelSet}");
 
-        // CollabUtils stores "save and return to lobby" progress as a serialized Session,
-        // not as a vanilla checkpoint. Use its supported continue path instead of opening
-        // the normal chapter panel, which otherwise offers a brand-new map start.
+        // Use CollabUtils' stored-session path instead of the vanilla chapter panel.
         if (CollabUtils2Bridge.HasSavedState(entry.Sid)) {
             Focused = false;
             Add(new Coroutine(ResumeSavedCollabSession(entry)));
             return;
         }
 
-        // Match the vanilla chapter select and leave saving to the normal game flow.
-        // Saving here invokes SaveData.AfterInitialize; CollabUtils2 uses that hook to
-        // replace a collab map's LastArea with its lobby, so OuiChapterPanel would open
-        // (and then start) the lobby instead of the selected map.
+        // Leave saving to the normal game flow.
         Overworld.Goto<OuiChapterPanel>();
     }
 
@@ -519,9 +513,7 @@ public sealed class MaterialChapterSelect : Oui, IMaterialAcrylicPage {
         AreaStats? persisted = save.GetAreaStatsFor(area);
         if (persisted is null || ReferenceEquals(save.Areas_Safe[area.ID], persisted)) return;
 
-        // Some modded level-set flows replace their AreaStats list after Everest built the
-        // flattened Areas_Safe cache. Rebind this slot by SID before OuiChapterPanel and
-        // Session read it, otherwise berries and checkpoints come from a fresh AreaStats.
+        // Rebind the slot by SID before OuiChapterPanel and Session read it.
         save.Areas_Safe[area.ID] = persisted;
         Logger.Log(LogLevel.Info, "MicroblocksQolUtils/ChapterSelect",
             $"Rebound saved stats for {area.SID} at area={area.ID}");
@@ -729,7 +721,7 @@ public sealed class MaterialChapterSelect : Oui, IMaterialAcrylicPage {
             new Vector2(content.X, content.Y + 34f), Vector2.Zero, 0.27f,
             palette.OnSurfaceVariant * alpha);
         if (selected.Author.Length > 0) {
-            string author = string.Format(UiText("microblocks_qol_chapter_author", "作者：{0}"), selected.Author);
+            string author = string.Format(UiTextFormat("microblocks_qol_chapter_author", "作者：{0}"), selected.Author);
             SystemTtfFont.DrawVisual(MaterialTextUtil.Ellipsize(author, identityWidth, 0.27f),
                 new Vector2(content.X, content.Y + 64f), Vector2.Zero, 0.27f,
                 palette.Primary * alpha, weight: UiFontWeight.Bold);
@@ -961,11 +953,14 @@ public sealed class MaterialChapterSelect : Oui, IMaterialAcrylicPage {
         string text = shown.Length == 0 ? "搜索地图、地图集或 SID…" : shown;
         Color color = shown.Length == 0 ? palette.OnSurfaceVariant * 0.68f : palette.OnSurface;
         Vector2 textPosition = new(search.X + 56f, search.Center.Y);
-        string visibleText = MaterialTextUtil.Ellipsize(text, search.Width - 78f, 0.36f);
-        SystemTtfFont.DrawVisual(visibleText, textPosition, new Vector2(0f, 0.5f), 0.36f, color * alpha);
-        if (searchFocused && Scene.BetweenInterval(0.5f)) {
-            string visibleInput = MaterialTextUtil.Ellipsize(shown, search.Width - 78f, 0.36f);
-            float caretX = textPosition.X + SystemTtfFont.MeasureVisible(visibleInput, 0.36f).X + 2f;
+        // Advance measuring and pen-aligned drawing keep spaces counted and the caret in place.
+        SystemTtfFont.DrawAdvance(
+            MaterialTextUtil.Ellipsize(text, search.Width - 78f, 0.36f, byAdvance: true),
+            textPosition, new Vector2(0f, 0.5f), 0.36f, color * alpha);
+        if (searchFocused && searchBlink.Visible) {
+            string visibleInput = MaterialTextUtil.Ellipsize(shown, search.Width - 78f, 0.36f,
+                byAdvance: true);
+            float caretX = textPosition.X + SystemTtfFont.MeasureAdvance(visibleInput, 0.36f) + 2f;
             MaterialUi.Line(new Vector2(caretX, search.Y + 11f),
                 new Vector2(caretX, search.Bottom - 11f), 2f, palette.Primary * alpha);
         }
@@ -989,6 +984,7 @@ public sealed class MaterialChapterSelect : Oui, IMaterialAcrylicPage {
             return;
         }
         imeText = "";
+        searchBlink.Reset();
         FilterEntries(keepArea: true);
     }
 
@@ -996,6 +992,7 @@ public sealed class MaterialChapterSelect : Oui, IMaterialAcrylicPage {
         if (searchFocused == focused) return;
         searchFocused = focused;
         if (focused) {
+            searchBlink.Reset();
             TextInput.OnInput += OnTextInput;
             TextInputEXT.TextEditing += OnTextEditing;
             MaterialTextInputFocus.Focus(this);
@@ -1010,7 +1007,9 @@ public sealed class MaterialChapterSelect : Oui, IMaterialAcrylicPage {
     private void OnTextEditing(string? text, int start, int length) {
         _ = start;
         _ = length;
-        if (searchFocused) imeText = text ?? "";
+        if (!searchFocused) return;
+        imeText = text ?? "";
+        searchBlink.Reset();
     }
 
     private static string CleanGroupTitle(string collabName, string fallback) {
@@ -1130,6 +1129,15 @@ public sealed class MaterialChapterSelect : Oui, IMaterialAcrylicPage {
     private static string UiText(string key, string fallback) {
         string value = Dialog.Clean(key);
         return string.IsNullOrWhiteSpace(value) || value == key ? fallback : value;
+    }
+
+    /// <summary>Dialog lookup that preserves <c>{0}</c> placeholders;
+    /// <see cref="Dialog.Clean"/> strips them.</summary>
+    private static string UiTextFormat(string key, string fallback) {
+        string value = Dialog.Has(key) ? Dialog.Get(key) : "";
+        return string.IsNullOrWhiteSpace(value) || value == key || value == $"[{key}]"
+            ? fallback
+            : value;
     }
 
     private static IEnumerator DetourGotoRoutine(GotoRoutineOrig orig, Overworld self, Oui next) {

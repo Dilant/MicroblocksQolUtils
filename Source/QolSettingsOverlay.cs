@@ -43,6 +43,9 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
     private string imeText = "";
     private bool textInputSubscribed;
     private float editError;
+    private readonly TextCaretBlink editBlink = new();
+    // The closing click only moves the highlight; it does not activate the row.
+    private bool skipClickAfterEditExit;
     private SettingRow? draggedSlider;
     private SettingRow? dropdownRow;
     private int dropdownHighlight;
@@ -104,6 +107,8 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
             Engine.RawDeltaTime * 7.5f);
         contentEase = Calc.Approach(contentEase, 1f, Engine.RawDeltaTime * 9f);
         editError = Calc.Approach(editError, 0f, Engine.RawDeltaTime * 4f);
+        editBlink.Advance(Engine.RawDeltaTime);
+        if (!MaterialTouch.CheckLeftButton) skipClickAfterEditExit = false;
         recordingNoticeTimer = Math.Max(0f, recordingNoticeTimer - Engine.RawDeltaTime);
         recordingRefreshTimer -= Engine.RawDeltaTime;
         if (IsRecorderTab && IsRecorderLibrary && recordingRefreshTimer <= 0f) RefreshRecordingFiles();
@@ -132,8 +137,9 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
 
         inputDelay -= Engine.DeltaTime;
         if (editingRow is not null) {
-            UpdateTextEdit(layout);
-            return;
+            if (UpdateTextEdit(layout)) return;
+            // Keep going this frame so the highlight follows the pointer; it only selects.
+            skipClickAfterEditExit = true;
         }
         if (draggedSlider is not null) {
             UpdateSliderDrag(layout);
@@ -630,16 +636,21 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         MaterialUi.RoundedOutline(valueRect.X, valueRect.Y, valueRect.Width, valueRect.Height, 15f,
             editing ? 2f : 1f, outline * (alpha * (editing ? 1f : 0.48f)));
         string shown = editing ? editBuffer + imeText : row.Value();
-        MaterialUiKit.Text(Trim(shown, 13), valueRect.Center,
-            new Vector2(0.5f), MaterialTextRole.Label,
-            enabled ? palette.OnSurface : palette.OnSurfaceVariant * 0.5f,
-            alpha, scaleOverride: 0.26f);
-        if (editing && Scene.BetweenInterval(0.5f)) {
-            float caretX = Math.Min(valueRect.Right - 8f,
-                valueRect.Center.X + SystemTtfFont.MeasureVisible(Trim(shown, 13), 0.26f,
-                    UiFontWeight.Bold).X / 2f + 2f);
-            MaterialUi.Line(new Vector2(caretX, valueRect.Y + 7f),
-                new Vector2(caretX, valueRect.Bottom - 7f), 2f, palette.Primary * alpha);
+        string visible = Trim(shown, 13);
+        // Draw by advance so trailing spaces keep their width,
+        // and the caret stays right after the last character.
+        SystemTtfFont.DrawAdvance(visible, valueRect.Center, new Vector2(0.5f), 0.26f,
+            (enabled ? palette.OnSurface : palette.OnSurfaceVariant * 0.5f) * alpha,
+            UiFontWeight.Bold);
+        if (editing) {
+            if (editBlink.Visible) {
+                float caretX = Math.Min(valueRect.Right - 8f,
+                    valueRect.Center.X + SystemTtfFont.MeasureAdvance(visible, 0.26f,
+                        UiFontWeight.Bold) / 2f + 2f);
+                MaterialUi.Line(new Vector2(caretX, valueRect.Y + 7f),
+                    new Vector2(caretX, valueRect.Bottom - 7f), 2f, palette.Primary * alpha);
+            }
+            // The IME candidate window must not flicker with the caret.
             SetTextInputRectangle(valueRect);
         }
     }
@@ -724,13 +735,14 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         string placeholder = row.Placeholder ?? "点击输入";
         string text = shown.Length == 0 ? placeholder : shown;
         Color color = shown.Length == 0 ? palette.OnSurfaceVariant * 0.55f : palette.OnSurface;
-        MaterialUiKit.Text(TrimFromLeft(text, 46), new Vector2(control.X + 14f, control.Center.Y),
-            new Vector2(0f, 0.5f), MaterialTextRole.Caption, enabled ? color : color * 0.45f, alpha,
-            scaleOverride: 0.27f);
-        if (editing && Scene.BetweenInterval(0.5f)) {
+        // Draw by advance so leading spaces keep their width.
+        SystemTtfFont.DrawAdvance(TrimFromLeft(text, 46),
+            new Vector2(control.X + 14f, control.Center.Y), new Vector2(0f, 0.5f), 0.27f,
+            (enabled ? color : color * 0.45f) * alpha, UiFontWeight.Regular);
+        if (editing && editBlink.Visible) {
             string visible = TrimFromLeft(shown, 46);
             float caretX = Math.Min(control.Right - 12f,
-                control.X + 14f + SystemTtfFont.MeasureVisible(visible, 0.27f).X + 2f);
+                control.X + 14f + SystemTtfFont.MeasureAdvance(visible, 0.27f) + 2f);
             MaterialUi.Line(new Vector2(caretX, control.Y + 7f),
                 new Vector2(caretX, control.Bottom - 7f), 2f, palette.Primary * alpha);
         }
@@ -806,6 +818,17 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
     private void UpdateRecorderMouse(OverlayLayout layout) {
         Vector2 mouse = MaterialTouch.Position;
         if (!MaterialTouch.WasMoved && !MaterialTouch.PressedLeftButton) return;
+
+        if (skipClickAfterEditExit) {
+            if (layout.Rows.Contains(mouse)) {
+                for (int index = 0; index < CurrentRows.Count; index++) {
+                    if (!RecorderSettingRect(layout, index).Contains(mouse)) continue;
+                    recorderSelectedItem = index;
+                    return;
+                }
+            }
+            return;
+        }
 
         for (int index = 0; index < tabs.Count; index++) {
             if (!layout.Tab(index, tabs.Count).Contains(mouse)) continue;
@@ -1030,6 +1053,18 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         }
         if (!MaterialTouch.WasMoved && !MaterialTouch.PressedLeftButton) return;
 
+        if (skipClickAfterEditExit) {
+            // The closing click only moves the highlight; it does not activate the row.
+            if (layout.Rows.Contains(mouse)) {
+                for (int index = 0; index < CurrentRows.Count; index++) {
+                    if (!layout.Row(index, rowScroll.Offset).Contains(mouse)) continue;
+                    selectedRow = index;
+                    return;
+                }
+            }
+            return;
+        }
+
         for (int index = 0; index < tabs.Count; index++) {
             if (!layout.Tab(index, tabs.Count).Contains(mouse)) continue;
             if (MaterialTouch.PressedLeftButton) SelectTab(index);
@@ -1196,14 +1231,17 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         row.Pulse = 1f;
     }
 
-    private void UpdateTextEdit(OverlayLayout layout) {
+    /// <summary>
+    /// Runs one frame of the edit box; returns false only when a click outside ended the edit.
+    /// </summary>
+    private bool UpdateTextEdit(OverlayLayout layout) {
         if (MaterialTextInputFocus.Pressed(Keys.Escape) || Input.MenuCancel.Pressed) {
             CancelEdit();
-            return;
+            return true;
         }
         if (MaterialTextInputFocus.Pressed(Keys.Enter)) {
             CommitEdit();
-            return;
+            return true;
         }
         if (MaterialTouch.PressedLeftButton) {
             int index = CurrentRows.IndexOf(editingRow!);
@@ -1216,8 +1254,11 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
                     : WideControlRect(IsRecorderTab
                         ? RecorderSettingRect(layout, index)
                         : layout.Row(index, rowScroll.Offset));
-            if (index < 0 || !control.Contains(MaterialTouch.Position)) CommitEdit();
+            if (index >= 0 && control.Contains(MaterialTouch.Position)) return true;
+            CommitEdit();
+            return editingRow is not null;
         }
+        return true;
     }
 
     private void StartEdit(SettingRow row) {
@@ -1226,6 +1267,7 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         editBuffer = row.EditValue();
         imeText = "";
         editError = 0f;
+        editBlink.Reset();
         SubscribeTextInput();
         MaterialTextInputFocus.Focus(this);
         Audio.Play("event:/ui/main/button_select");
@@ -1271,12 +1313,15 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         }
         imeText = "";
         editError = 0f;
+        editBlink.Reset();
     }
 
     private void OnTextEditing(string? text, int start, int length) {
         _ = start;
         _ = length;
-        if (editingRow is not null) imeText = text ?? "";
+        if (editingRow is null) return;
+        imeText = text ?? "";
+        editBlink.Reset();
     }
 
     private void ActivateSelected() {
@@ -1853,10 +1898,6 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         if (AutoRecorder.ManualMode) return "已开启，等待游戏画面";
         return AutoRecorder.AutoRecordingSuppressed ? "本次录制已停止" : "空闲";
     }
-
-    private static string ShortPath(string path) => string.IsNullOrWhiteSpace(path)
-        ? "—"
-        : Path.GetFileName(path);
 
     private void StartProfilerSampling() {
         if (!ManagedCpuSampler.Start(10d)) {

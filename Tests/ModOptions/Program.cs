@@ -65,6 +65,273 @@ Check(OptionRules.ChangeTargetsEnum(mixedChange) is null, "mixed captures should
 
 Console.WriteLine($"OptionRules tests passed ({assertions} assertions)");
 
+// --- TextEditBuffer: real spaces, caret, selection, cut/paste semantics ---
+
+var edit = new TextEditBuffer("ab c", 10);
+Check(edit.Text == "ab c", "text should be kept verbatim, spaces included");
+Check(edit.Cursor == 4, "the caret should start at the end");
+Check(!edit.HasSelection, "a fresh buffer should not select anything");
+
+edit.MoveHome();
+edit.MoveRight(extend: true);
+edit.MoveRight(extend: true);
+Check(edit.SelectionStart == 0 && edit.SelectionLength == 2,
+    "shift+right should extend the selection from the caret");
+Check(edit.SelectedText == "ab", "the selection should expose the selected text");
+edit.MoveLeft(extend: true);
+Check(edit.SelectionLength == 1, "shift+left should shrink the selection");
+edit.MoveLeft();
+Check(!edit.HasSelection && edit.Cursor == 0,
+    "a plain left should collapse the selection to its start");
+edit.MoveRight();
+Check(edit.Cursor == 1, "a plain right on a collapsed caret should move one character");
+
+edit = new TextEditBuffer("ac", 5);
+edit.MoveHome();
+edit.MoveRight();
+Check(edit.Insert('b') && edit.Text == "abc" && edit.Cursor == 2,
+    "inserting should happen at the caret, not at the end");
+
+edit = new TextEditBuffer("hello", 5);
+edit.SelectAll();
+Check(edit.Backspace() && edit.Text == "" && edit.Cursor == 0,
+    "backspace should remove the selection");
+edit = new TextEditBuffer("hello", 5);
+edit.MoveHome();
+edit.MoveRight();
+Check(edit.Delete() && edit.Text == "hllo", "delete should remove the character after the caret");
+
+edit = new TextEditBuffer("old value", 20);
+edit.SelectAll();
+Check(edit.InsertText("new") && edit.Text == "new" && edit.Cursor == 3,
+    "pasting should replace the selection");
+edit = new TextEditBuffer("", 20);
+Check(edit.InsertText("a\r\n\tb") && edit.Text == "ab",
+    "line breaks and tabs should be dropped from pasted text");
+Check(new TextEditBuffer("  a  ", 10).Text == "  a  ",
+    "leading and trailing spaces should survive");
+
+edit = new TextEditBuffer("abc", 3);
+edit.MoveEnd();
+Check(!edit.InsertText("de"), "an insert at the limit should be rejected");
+edit.SelectAll();
+Check(edit.InsertText("abcdef") && edit.Text == "abc",
+    "replacing a selection should stay within the maximum length");
+
+edit = new TextEditBuffer("hello", 10);
+edit.MoveHome();
+edit.MoveEnd(extend: true);
+Check(edit.SelectionStart == 0 && edit.SelectionLength == 5,
+    "shift+end should select from the anchor to the end");
+edit.SetCursor(9);
+Check(edit.Cursor == 5, "the caret should clamp to the text length");
+
+// --- TextKeyRepeat: press, delay, repeat interval, release ---
+
+var repeat = new TextKeyRepeat();
+Check(repeat.Update(true, 1f / 60f), "a press should act on the first frame");
+Check(!repeat.Update(true, TextKeyRepeat.InitialDelay * 0.5f),
+    "a held key should wait for the initial delay");
+Check(repeat.Update(true, TextKeyRepeat.InitialDelay * 0.6f),
+    "a held key should repeat after the initial delay");
+Check(!repeat.Update(true, TextKeyRepeat.Interval * 0.5f),
+    "repeats should respect the repeat interval");
+Check(repeat.Update(true, TextKeyRepeat.Interval * 0.6f),
+    "a held key should keep repeating");
+repeat.Update(false, 0f);
+Check(repeat.Update(true, 0f), "releasing and pressing again should act immediately");
+
+// --- TextCaretBlink: starts visible, holds the visible half, then blinks ---
+
+var blink = new TextCaretBlink();
+Check(blink.Visible, "a fresh caret should be visible");
+blink.Advance(TextCaretBlink.HalfPeriod * 0.5f);
+Check(blink.Visible, "the caret should stay visible for the first half of the cycle");
+blink.Advance(TextCaretBlink.HalfPeriod * 0.6f);
+Check(!blink.Visible, "the caret should be hidden for the second half of the cycle");
+blink.Advance(TextCaretBlink.HalfPeriod);
+Check(blink.Visible, "the caret should come back at the start of a new cycle");
+blink.Advance(TextCaretBlink.HalfPeriod + TextCaretBlink.HalfPeriod * 0.1f);
+Check(!blink.Visible, "a full cycle should land back in the hidden half");
+
+// Moving the caret or typing restarts the cycle from the visible half,
+// so the caret never disappears right after a keystroke.
+blink.Reset();
+Check(blink.Visible, "moving the caret should restart the visible half");
+blink.Advance(TextCaretBlink.HalfPeriod * 0.25f);
+blink.Reset();
+blink.Advance(TextCaretBlink.HalfPeriod * 0.25f);
+Check(blink.Visible, "a reset should restart the cycle, not just keep the phase");
+blink.Advance(TextCaretBlink.HalfPeriod * 4.3f);
+Check(blink.Visible, "the cycle should wrap around exactly");
+
+// --- TextEditBuffer: spaces and caret geometry stay independent of the ink ---
+
+var spaced = new TextEditBuffer("  a  ", 16);
+spaced.SetCursor(0);
+Check(spaced.Cursor == 0, "the caret should sit before the leading spaces");
+spaced.SetCursor(3);
+Check(spaced.Cursor == 3, "the caret should sit between the spaces and the letter");
+Check(spaced.SelectionLength == 0, "setting the caret without extending should drop the selection");
+spaced.SetCursor(2);
+spaced.MoveEnd(extend: true);
+Check(spaced.SelectedText == "a  ", "a selection should keep the trailing spaces");
+
+// --- TextEditBuffer: unbounded fields accept empty and arbitrary-length input ---
+
+var unbounded = new TextEditBuffer("", TextEditBuffer.UnboundedLength);
+Check(unbounded.IsUnbounded, "the unbounded sentinel should mark the buffer as unlimited");
+unbounded.SetCursor(0);
+var longText = new string('x', 5000);
+Check(unbounded.InsertText(longText) && unbounded.Text.Length == 5000,
+    "an unbounded buffer should accept a long insert without truncation");
+Check(new TextEditBuffer("keep me", TextEditBuffer.UnboundedLength).Text == "keep me",
+    "opening an unbounded field should keep the loaded value verbatim");
+
+// A loaded value beyond the limit is accepted as-is;
+// typing more is refused until it is shortened.
+var overLimit = new TextEditBuffer("0123456789", 4);
+Check(overLimit.Text == "0123456789", "a loaded value beyond the limit should be kept");
+overLimit.SetCursor(overLimit.Text.Length);
+Check(!overLimit.Insert('x'), "an over-limit field should refuse more input");
+Check(overLimit.Backspace() && overLimit.Text.Length == 9,
+    "an over-limit field should still shrink");
+
+// --- TextEditError: a too-short error only clears once the value reaches the minimum ---
+
+var tooShort = TextEditError.TooShort(3);
+Check(!tooShort.IsResolvedBy(0), "an empty value should not resolve a 3-character minimum");
+Check(!tooShort.IsResolvedBy(2), "two characters should not resolve a 3-character minimum");
+Check(tooShort.IsResolvedBy(3), "exactly the minimum length should resolve the error");
+var saveFailed = TextEditError.SaveFailed;
+Check(!saveFailed.IsResolvedBy(999), "editing never resolves a save failure");
+
+// --- StickDirectionFilter: engage confirm, angular hysteresis, release dwell ---
+
+(float X, float Y) StickAt(float degrees, float magnitude = 0.8f) {
+    float radians = degrees * MathF.PI / 180f;
+    return (MathF.Cos(radians) * magnitude, MathF.Sin(radians) * magnitude);
+}
+
+var direction = new StickDirectionFilter();
+Check(direction.Update(0f, 0f) == StickDirection.Neutral, "centered input is neutral");
+(float x, float y) nearCenter = StickAt(0f, 0.4f);
+Check(direction.Update(nearCenter.x, nearCenter.y) == StickDirection.Neutral,
+    "below the engage magnitude stays neutral");
+
+(float x, float y) right = StickAt(0f);
+Check(direction.Update(right.x, right.y) == StickDirection.Neutral,
+    "a new direction needs a confirm frame");
+Check(direction.Update(right.x, right.y) == StickDirection.Neutral,
+    "the start confirm holds the first direction");
+Check(direction.Update(right.x, right.y) == StickDirection.Neutral,
+    "the start confirm lasts four frames");
+Check(direction.Update(right.x, right.y) == StickDirection.Right,
+    "a held direction engages after the start confirm frames");
+
+var tolerance = new StickDirectionFilter();
+(float x, float y) up = StickAt(-90f);
+(float x, float y) upRight = StickAt(-45f);
+Check(tolerance.Update(up.x, up.y) == StickDirection.Neutral,
+    "a single frame of an orthogonal direction does not engage");
+Check(tolerance.Update(upRight.x, upRight.y) == StickDirection.Neutral,
+    "a diagonal restarts the start confirm");
+tolerance.Update(upRight.x, upRight.y);
+tolerance.Update(upRight.x, upRight.y);
+Check(tolerance.Update(upRight.x, upRight.y) == StickDirection.UpRight,
+    "a short initial orthogonal collapses into the following diagonal");
+Check(tolerance.Current == StickDirection.UpRight,
+    "the initial orthogonal never became a step");
+
+var edge = new StickDirectionFilter();
+(float x, float y) edgeHigh = StickAt(0f, 0.55f);
+(float x, float y) edgeLow = StickAt(0f, 0.45f);
+for (int frame = 0; frame < 3; frame++) {
+    Check(edge.Update(edgeHigh.x, edgeHigh.y) == StickDirection.Neutral,
+        "engage-edge jitter does not step above the band");
+    Check(edge.Update(edgeLow.x, edgeLow.y) == StickDirection.Neutral,
+        "engage-edge jitter does not step inside the band");
+    Check(edge.Update(edgeLow.x, edgeLow.y) == StickDirection.Neutral,
+        "engage-edge jitter does not commit during the band");
+}
+
+var tap = new StickDirectionFilter();
+tap.Update(up.x, up.y);
+(float x, float y) dropped = StickAt(0f, 0.2f);
+for (int frame = 0; frame < 3; frame++) {
+    Check(tap.Update(dropped.x, dropped.y) == StickDirection.Neutral,
+        "a release must dwell before committing a tap");
+}
+Check(tap.Update(dropped.x, dropped.y) == StickDirection.Up,
+    "releasing past the dwell commits the pending direction once");
+Check(tap.Update(dropped.x, dropped.y) == StickDirection.Neutral,
+    "the committed tap does not repeat");
+
+var hold = new StickDirectionFilter();
+for (int frame = 0; frame < 4; frame++) hold.Update(right.x, right.y);
+Check(hold.Current == StickDirection.Right, "a held direction engages");
+for (int frame = 0; frame < 4; frame++) {
+    Check(hold.Update(dropped.x, dropped.y) == StickDirection.Right,
+        "a brief low-magnitude dip keeps the held direction");
+}
+Check(hold.Update(dropped.x, dropped.y) == StickDirection.Neutral,
+    "the release dwell eventually clears the held direction");
+
+var turn = new StickDirectionFilter();
+for (int frame = 0; frame < 4; frame++) turn.Update(up.x, up.y);
+Check(turn.Current == StickDirection.Up, "a fresh press uses the full start buffer");
+(float x, float y) center = StickAt(0f, 0f);
+for (int frame = 0; frame < 5; frame++) turn.Update(center.x, center.y);
+Check(turn.Current == StickDirection.Neutral, "the held direction clears after the dwell");
+
+(float x, float y) down = StickAt(90f);
+Check(turn.Update(down.x, down.y) == StickDirection.Down,
+    "a far turn after neutral needs no start buffer");
+
+for (int frame = 0; frame < 5; frame++) turn.Update(center.x, center.y);
+(float x, float y) rightPress = StickAt(0f);
+Check(turn.Update(rightPress.x, rightPress.y) == StickDirection.Neutral,
+    "a two-step turn keeps a two-frame buffer");
+Check(turn.Update(rightPress.x, rightPress.y) == StickDirection.Right,
+    "the two-frame buffer confirms on the second frame");
+
+for (int frame = 0; frame < 5; frame++) turn.Update(center.x, center.y);
+(float x, float y) upRightPress = StickAt(-45f);
+turn.Update(upRightPress.x, upRightPress.y);
+turn.Update(upRightPress.x, upRightPress.y);
+turn.Update(upRightPress.x, upRightPress.y);
+Check(turn.Current == StickDirection.Neutral,
+    "an adjacent turn keeps the full start buffer");
+Check(turn.Update(upRightPress.x, upRightPress.y) == StickDirection.UpRight,
+    "the full buffer confirms on the fourth frame");
+
+(float x, float y) downRight = StickAt(45f);
+Check(direction.Update(downRight.x, downRight.y) == StickDirection.DownRight,
+    "a diagonal target switches on the first frame");
+direction.Update(downRight.x, downRight.y);
+Check(direction.Current == StickDirection.DownRight, "45° holds down-right");
+(float x, float y) twenty = StickAt(20f);
+Check(direction.Update(twenty.x, twenty.y) == StickDirection.DownRight,
+    "20° stays inside down-right's wider hold sector");
+(float x, float y) ten = StickAt(10f);
+Check(direction.Update(ten.x, ten.y) == StickDirection.DownRight,
+    "leaving the hold sector needs a confirm frame");
+Check(direction.Update(ten.x, ten.y) == StickDirection.Right,
+    "the second frame switches to right");
+
+(float x, float y) released = StickAt(0f, 0.35f);
+Check(direction.Update(released.x, released.y) == StickDirection.Right,
+    "above the release magnitude keeps the direction");
+(float x, float y) centered = StickAt(0f, 0.2f);
+for (int frame = 0; frame < 4; frame++) {
+    Check(direction.Update(centered.x, centered.y) == StickDirection.Right,
+        "the release dwell keeps a held direction");
+}
+Check(direction.Update(centered.x, centered.y) == StickDirection.Neutral,
+    "released past the dwell returns to neutral");
+
+Console.WriteLine($"Text editing tests passed ({assertions} assertions)");
+
 enum TestMode {
     Off,
     On,

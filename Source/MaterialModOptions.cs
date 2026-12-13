@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Celeste.Mod.Core;
 using Celeste.Mod.UI;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
@@ -9,11 +10,7 @@ using MonoMod.RuntimeDetour;
 
 namespace Celeste.Mod.MicroblocksQolUtils;
 
-/// <summary>
-/// Material replacement for Everest's global Mod Options page. Everest still builds the
-/// TextMenu, so custom entries and binding/config sub-pages keep their original behavior;
-/// this class only owns grouping, navigation, layout and mouse interaction.
-/// </summary>
+/// <summary>Material replacement for Everest's module options page.</summary>
 public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcrylicOverlay {
     private const float ScreenWidth = 1920f;
     private const float ScreenHeight = 1080f;
@@ -26,6 +23,8 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
     private const float DescriptionTopPadding = 0f;
     private const float DescriptionBottomPadding = 12f;
     private const float RowTextOffset = 58f;
+    // Error text uses a lighter tone than the border.
+    private static readonly Color ErrorTextColor = new(255, 180, 171);
     private const float DropdownItemHeight = 46f;
     private const int DropdownMaxVisibleItems = 8;
     private const int SearchTextLimit = 80;
@@ -59,6 +58,12 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
         BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo? intSliderMaximumField = typeof(TextMenuExt.IntSlider).GetField("max",
         BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo? stringValueChangeField =
+        typeof(OuiModOptionString).GetField("OnValueChange",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo? stringExitField =
+        typeof(OuiModOptionString).GetField("OnExit",
+            BindingFlags.Instance | BindingFlags.NonPublic);
 
     private readonly List<ModTab> tabs = [];
     private readonly List<ModTab> sourceTabs = [];
@@ -84,7 +89,7 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
     private float inputDelay;
     internal bool AcceptsTouch => Visible && Active && display && inputDelay <= 0 && ease > 0.99f
         && (pauseLevel is not null || Selected && Focused);
-    private string TouchContext => $"mods:{selectedTab}:{tabSearchText}:{settingSearchText}:{dropdownItem?.GetHashCode()}:{compositePopupItem?.GetHashCode()}";
+    private string TouchContext => $"mods:{selectedTab}:{tabSearch.Text}:{settingSearch.Text}:{dropdownItem?.GetHashCode()}:{compositePopupItem?.GetHashCode()}";
     private CloseDestination closeDestination;
     private bool saveStarted;
     private string? savedTabId;
@@ -98,13 +103,29 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
     private float sliderAudioCooldown;
     private int dropdownHighlight;
     private int dropdownFirstVisible;
-    private string tabSearchText = "";
-    private string settingSearchText = "";
+    private readonly TextEditBuffer tabSearch = new("", SearchTextLimit);
+    private readonly TextEditBuffer settingSearch = new("", SearchTextLimit);
+    private readonly TextKeyRepeat searchLeftRepeat = new();
+    private readonly TextKeyRepeat searchRightRepeat = new();
+    private readonly TextCaretBlink searchBlink = new();
     private string imeText = "";
     private SearchTarget searchTarget;
     private bool configOverlayOpen;
     private readonly List<Entity> externalOverlays = [];
     private readonly List<(Entity Entity, bool Visible)> hiddenOverlays = [];
+    private readonly Dictionary<TextMenu.Item, StringSettingEntry> stringSettings = [];
+    private TextEntryOverlay? textEntry;
+    private StringSettingEntry? inlineEditing;
+    private TextEditBuffer? inlineText;
+    private string inlineIme = "";
+    private bool inlineInputSubscribed;
+    // Submit error for the inline edit.
+    private TextEditError? inlineError;
+    private readonly TextCaretBlink inlineBlink = new();
+    private readonly TextKeyRepeat inlineLeftRepeat = new();
+    private readonly TextKeyRepeat inlineRightRepeat = new();
+    // The click that ends an inline edit only moves the highlight; it does not activate the row.
+    private bool skipClickAfterInlineExit;
 
     public bool SuppressNormalRender { get; set; }
 
@@ -113,7 +134,8 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             if (Engine.Scene is not Overworld overworld) return null;
             MaterialModOptions? page = overworld.Current as MaterialModOptions
                 ?? overworld.Next as MaterialModOptions;
-            return page is { Visible: true } ? page : null;
+            // The text prompt is a foreground entity, so keep the normal render path.
+            return page is { Visible: true, textEntry: null } ? page : null;
         }
     }
 
@@ -170,6 +192,8 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
     public override IEnumerator Leave(Oui next) {
         display = false;
         SetSearchTarget(SearchTarget.None);
+        if (inlineEditing is not null) CommitInlineEdit();
+        CloseTextEntry();
         if (menu is not null) menu.Focused = false;
         SaveTabState();
         for (float timer = 0f; timer < 0.16f; timer += Engine.RawDeltaTime) yield return null;
@@ -192,6 +216,8 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
 
     public override void Removed(Scene scene) {
         SetSearchTarget(SearchTarget.None);
+        EndInlineEdit();
+        CloseTextEntry();
         DetachMenu();
         if (pauseLevel is not null) pauseLevel.AllowHudHide = oldAllowHudHide;
         tabViewport.Dispose();
@@ -212,6 +238,9 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
         ease = Calc.Approach(ease, display ? 1f : 0f, Engine.RawDeltaTime * 7.5f);
         inputDelay -= Engine.RawDeltaTime;
         sliderAudioCooldown = Math.Max(0f, sliderAudioCooldown - Engine.RawDeltaTime);
+        inlineBlink.Advance(Engine.RawDeltaTime);
+        searchBlink.Advance(Engine.RawDeltaTime);
+        if (!MaterialTouch.CheckLeftButton) skipClickAfterInlineExit = false;
         UpdateInteractions(layout);
 
         if (!display) {
@@ -233,9 +262,23 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             menu.Focused = false;
             return;
         }
+        if (textEntry is { Scene: null }) textEntry = null;
+        if (textEntry is not null) {
+            // The text prompt owns input now.
+            menu.Focused = false;
+            return;
+        }
+        if (inlineEditing is not null) {
+            if (UpdateInlineEdit(layout)) {
+                menu.Focused = false;
+                return;
+            }
+            // Handle the closing click below so the highlight follows the pointer this frame.
+            skipClickAfterInlineExit = true;
+        }
         bool acceptsInput = pauseLevel is not null || Selected && Focused;
         if (acceptsInput && inputDelay <= 0f && dropdownItem is null && compositePopupItem is null
-            && UpdateSearchInput(layout)) {
+            && !skipClickAfterInlineExit && UpdateSearchInput(layout)) {
             CancelSliderDrag();
             menu.Focused = false;
             menu.Update();
@@ -328,6 +371,19 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             }
         }
 
+        if ((Input.MenuConfirm.Pressed
+                || MInput.Keyboard.Pressed(Keys.Enter)
+                || MInput.Keyboard.Pressed(Keys.Space))
+            && menu.Current is { Disabled: false } stringItem
+            && TryGetStringSetting(stringItem, out StringSettingEntry? stringSetting)) {
+            // Gamepad input opens the QWERTY prompt; keyboard and mouse edit in place.
+            OpenStringEditor(stringSetting!,
+                allowGameKeyboard: Input.MenuConfirm.Pressed
+                    && !MInput.Keyboard.Pressed(Keys.Enter)
+                    && !MInput.Keyboard.Pressed(Keys.Space));
+            return;
+        }
+
         bool rangeHandled = HandleRangeKeyboard();
         UpdateMouse(layout);
         int previousSelection = menu.Selection;
@@ -377,6 +433,7 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
         naturalVisibility.Clear();
         itemOwners.Clear();
         favoriteKeys.Clear();
+        stringSettings.Clear();
         menu = OuiModOptions.CreateMenu(inGame, null!);
         menu.Active = false;
         menu.Visible = false;
@@ -417,8 +474,157 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             sourceTabs.Add(new ModTab("__empty",
                 UiText("microblocks_qol_modoptions_empty", "没有可用设置"), "", [], pinnable: false));
         }
+        IndexStringSettings();
         IndexSourceItems();
         RebuildTabs();
+    }
+
+    /// <summary>Maps each string-setting button to its property and bounds.</summary>
+    private void IndexStringSettings() {
+        foreach (ModTab tab in sourceTabs) {
+            if (!tab.Pinnable) continue;
+            EverestModule? module = FindModuleForTitle(tab.Title);
+            Type? type = module?.SettingsType;
+            object? settings = module?._Settings;
+            if (type is null || settings is null) continue;
+
+            string typeName = type.Name.ToLowerInvariant();
+            if (typeName.EndsWith("settings", StringComparison.Ordinal)) typeName = typeName[..^8];
+            string dialogPrefix = $"modoptions_{typeName}_";
+            List<TextMenu.Button> buttons = tab.Items.OfType<TextMenu.Button>().ToList();
+
+            foreach (PropertyInfo property in type.GetProperties()) {
+                if (!property.CanRead || !property.CanWrite) continue;
+                if (property.PropertyType != typeof(string)) continue;
+                if (property.GetCustomAttribute<SettingIgnoreAttribute>() != null) continue;
+
+                string name = property.GetCustomAttribute<SettingNameAttribute>()?.Name
+                    ?? $"{dialogPrefix}{property.Name.ToLowerInvariant()}";
+                name = (Dialog.Has(name) ? Dialog.Clean(name) : null)
+                    ?? SpacedPascalCase(property.Name);
+
+                TextMenu.Button? button = buttons.FirstOrDefault(candidate =>
+                    !stringSettings.ContainsKey(candidate)
+                    && LabelStartsWith(candidate.Label, name));
+                if (button is null) continue;
+
+                // A missing limit attribute means unbounded.
+                int maxLength = property.GetCustomAttribute<SettingMaxLengthAttribute>() is { } maxLimit
+                    && maxLimit.Max > 0
+                    ? maxLimit.Max
+                    : TextEditBuffer.UnboundedLength;
+                int minLength = Math.Max(0,
+                    property.GetCustomAttribute<SettingMinLengthAttribute>()?.Min ?? 0);
+                stringSettings[button] = new StringSettingEntry(name, button,
+                    () => {
+                        try {
+                            return property.GetValue(settings) as string ?? "";
+                        } catch {
+                            return "";
+                        }
+                    },
+                    value => {
+                        property.SetValue(settings, value);
+                        button.Label = Relabel(button.Label, name, value);
+                    },
+                    minLength, maxLength);
+            }
+            IndexManualStringButtons(buttons);
+        }
+    }
+
+    /// <summary>Recognises hand-built string buttons by their getter/setter closure.</summary>
+    private void IndexManualStringButtons(List<TextMenu.Button> buttons) {
+        foreach (TextMenu.Button button in buttons) {
+            if (stringSettings.ContainsKey(button) || button.OnPressed?.Target is not { } closure)
+                continue;
+            Func<string>? getter = null;
+            Action<string>? setter = null;
+            // Use captured int bounds when present.
+            int? maxLimit = null;
+            int? minLimit = null;
+            foreach (FieldInfo field in closure.GetType().GetFields(
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)) {
+                if (field.FieldType == typeof(Func<string>))
+                    getter ??= field.GetValue(closure) as Func<string>;
+                else if (field.FieldType == typeof(Action<string>))
+                    setter ??= field.GetValue(closure) as Action<string>;
+                else if (field.FieldType == typeof(int)) {
+                    if (field.Name == "maxValueLength") maxLimit = (int)field.GetValue(closure)!;
+                    else if (field.Name == "minValueLength") minLimit = (int)field.GetValue(closure)!;
+                }
+            }
+            if (getter is null || setter is null) continue;
+            string value;
+            try {
+                value = getter() ?? "";
+            } catch {
+                continue;
+            }
+            if (!LabelCarriesValue(button.Label, value)) continue;
+            string displayName = DisplayNameFromLabel(button.Label, value);
+            Action<string> apply = setter;
+            int maxLength = maxLimit is > 0 ? maxLimit.Value : TextEditBuffer.UnboundedLength;
+            int minLength = Math.Clamp(minLimit ?? 0, 0, maxLength);
+            stringSettings[button] = new StringSettingEntry(displayName, button,
+                () => value,
+                newValue => {
+                    apply(newValue);
+                    value = newValue;
+                    button.Label = Relabel(button.Label, displayName, newValue);
+                },
+                minLength, maxLength);
+        }
+    }
+
+    private static bool LabelStartsWith(string label, string name) =>
+        label.StartsWith(name + ": ", StringComparison.Ordinal)
+        || label.StartsWith(name + "：", StringComparison.Ordinal)
+        || string.Equals(label, name, StringComparison.Ordinal);
+
+    private static bool LabelCarriesValue(string label, string value) {
+        // An empty value matches only a bare "name:" prefix.
+        if (value.Length == 0) {
+            string trimmed = label.TrimEnd();
+            return trimmed.EndsWith(':') || trimmed.EndsWith('：');
+        }
+        if (label.EndsWith(value, StringComparison.Ordinal)) return true;
+        const int truncationLength = 24;
+        if (value.Length <= truncationLength) return false;
+        return label.EndsWith(value[..truncationLength] + "...", StringComparison.Ordinal);
+    }
+
+    private static bool MetadataMatches(EverestModule module, string title) {
+        string? name = module.Metadata?.Name;
+        if (string.IsNullOrEmpty(name)) return false;
+        return string.Equals(name, title, StringComparison.Ordinal)
+            || title.StartsWith(name, StringComparison.Ordinal)
+            || name.StartsWith(title, StringComparison.Ordinal);
+    }
+
+    /// <summary>Resolves the module behind a tab title; exact names win over prefixes.</summary>
+    private static EverestModule? FindModuleForTitle(string title) {
+        EverestModule? exact = Everest.Modules.FirstOrDefault(candidate =>
+            string.Equals(candidate.Metadata?.Name, title, StringComparison.Ordinal));
+        if (exact is not null) return exact;
+        EverestModule? unique = null;
+        foreach (EverestModule candidate in Everest.Modules) {
+            if (!MetadataMatches(candidate, title)) continue;
+            if (unique is not null) return null;
+            unique = candidate;
+        }
+        return unique;
+    }
+
+    private static string SpacedPascalCase(string value) {
+        System.Text.StringBuilder builder = new();
+        for (int index = 0; index < value.Length; index++) {
+            char character = value[index];
+            if (index > 0 && char.IsUpper(character) && char.IsLower(value[index - 1]))
+                builder.Append(' ');
+            builder.Append(character);
+        }
+        return builder.ToString();
     }
 
     private void IndexSourceItems() {
@@ -500,7 +706,7 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             : currentTabId;
         RebuildTabs(destination, remove ? null : item);
         if (tabs[selectedTab].Id != destination && currentTabId == "__favorites" && remove) {
-            tabSearchText = "";
+            tabSearch.SetText("");
             RebuildTabs(sourceTabId, item);
         }
         rowScroll.Reset();
@@ -519,6 +725,303 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
         CloseCompositePopup(playSound: false);
         if (menu.Scene is not null) menu.RemoveSelf();
         menu = null;
+    }
+
+    private bool TryGetStringSetting(TextMenu.Item? item,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out StringSettingEntry? setting) {
+        setting = null;
+        return item is not null && stringSettings.TryGetValue(item, out setting);
+    }
+
+    private void OpenStringEditor(StringSettingEntry setting, bool allowGameKeyboard) {
+        if (allowGameKeyboard && PreferGameKeyboard()) OpenTextEntry(setting);
+        else BeginInlineEdit(setting);
+    }
+
+    /// <summary>True when the gamepad drove input or keyboard text input is disabled.</summary>
+    private static bool PreferGameKeyboard() {
+        try {
+            if (!CoreModule.Settings.UseKeyboardForTextInput) return true;
+        } catch {
+            // Fall back to the controller flag.
+        }
+        return MInput.ControllerHasFocus;
+    }
+
+    private void BeginInlineEdit(StringSettingEntry setting) {
+        if (inlineEditing is not null) EndInlineEdit();
+        CloseDropdown(playSound: false);
+        CloseCompositePopup(playSound: false);
+        inlineEditing = setting;
+        inlineText = new TextEditBuffer(setting.Value(), setting.MaxLength);
+        inlineIme = "";
+        inlineError = null;
+        inlineBlink.Reset();
+        inlineLeftRepeat.Reset();
+        inlineRightRepeat.Reset();
+        Audio.Play("event:/ui/main/savefile_rename_start");
+        SubscribeInlineInput();
+        MaterialTextInputFocus.Focus(this);
+        if (menu is not null) menu.Focused = false;
+    }
+
+    /// <summary>
+    /// Runs one frame of the inline editor; returns false when this frame's click ended the edit.
+    /// </summary>
+    private bool UpdateInlineEdit(ModOptionsLayout layout) {
+        if (inlineText is null) {
+            CancelInlineEdit();
+            return false;
+        }
+        if (MaterialTextInputFocus.Pressed(Keys.Escape) || Input.MenuCancel.Pressed) {
+            CancelInlineEdit();
+            return true;
+        }
+        if (MaterialTextInputFocus.Pressed(Keys.Enter)) {
+            // A rejected commit keeps the field open and consumes the key.
+            CommitInlineEdit();
+            return true;
+        }
+        bool extend = MaterialTextInputFocus.ShiftDown;
+        if (TextEditShortcuts.Handle(inlineText)) {
+            inlineIme = "";
+            inlineBlink.Reset();
+        } else {
+            // Left/right repeat while held; Home/End/Delete are single-shot.
+            bool left = inlineLeftRepeat.Update(MaterialTextInputFocus.Down(Keys.Left),
+                Engine.RawDeltaTime);
+            bool right = inlineRightRepeat.Update(MaterialTextInputFocus.Down(Keys.Right),
+                Engine.RawDeltaTime);
+            bool moved = true;
+            if (left) inlineText.MoveLeft(extend);
+            else if (right) inlineText.MoveRight(extend);
+            else if (MaterialTextInputFocus.Pressed(Keys.Home)) inlineText.MoveHome(extend);
+            else if (MaterialTextInputFocus.Pressed(Keys.End)) inlineText.MoveEnd(extend);
+            else if (MaterialTextInputFocus.Pressed(Keys.Delete)) inlineText.Delete();
+            else moved = false;
+            if (moved) inlineBlink.Reset();
+        }
+        // Re-check a too-short error after edits.
+        RefreshInlineError();
+
+        if (!MaterialTouch.PressedLeftButton) return true;
+        MaterialRect? field = null;
+        foreach (RowPlacement placement in RowPlacements(layout)) {
+            if (placement.Item != inlineEditing?.Item) continue;
+            field = TextControlRect(placement.Rect);
+            break;
+        }
+        // A click outside the field commits; a rejected commit keeps it open.
+        if (field is not { } control || !control.Contains(MaterialTouch.Position)) {
+            return !CommitInlineEdit();
+        }
+        // Move the caret to the nearest character boundary.
+        TextEditGeometry.TextWindow window = TextEditGeometry.Window(inlineText,
+            control.Width - 62f, 0.27f, UiFontWeight.Bold);
+        inlineText.SetCursor(TextEditGeometry.IndexFromX(inlineText,
+            MaterialTouch.Position.X - (control.X + 15f), window, 0.27f, UiFontWeight.Bold), extend);
+        inlineIme = "";
+        inlineBlink.Reset();
+        return true;
+    }
+
+    private void OnInlineInput(char character) {
+        if (inlineEditing is null || inlineText is null) return;
+        bool changed;
+        if (character == '\b') {
+            changed = inlineText.Backspace();
+        } else if (!char.IsControl(character)) {
+            changed = inlineText.Insert(character);
+        } else {
+            return;
+        }
+        if (!changed) {
+            Audio.Play("event:/ui/main/button_invalid");
+            return;
+        }
+        inlineIme = "";
+        RefreshInlineError();
+        inlineBlink.Reset();
+    }
+
+    private void OnInlineEditing(string? text, int start, int length) {
+        _ = start;
+        _ = length;
+        if (inlineEditing is null) return;
+        inlineIme = text ?? "";
+        inlineBlink.Reset();
+    }
+
+    private bool CommitInlineEdit() {
+        StringSettingEntry? setting = inlineEditing;
+        if (setting is null) return true;
+        if (inlineText is null) {
+            CancelInlineEdit();
+            return false;
+        }
+        if (inlineText.Text.Length < setting.MinLength) {
+            inlineError = TextEditError.TooShort(setting.MinLength);
+            Audio.Play("event:/ui/main/button_invalid");
+            return false;
+        }
+        if (!CommitStringSetting(setting, inlineText.Text)) {
+            inlineError = TextEditError.SaveFailed;
+            Audio.Play("event:/ui/main/button_invalid");
+            return false;
+        }
+        EndInlineEdit();
+        Audio.Play("event:/ui/main/button_select");
+        return true;
+    }
+
+    /// <summary>Clears the inline error once the text resolves it.</summary>
+    private void RefreshInlineError() {
+        if (inlineError is { } error && inlineText is { } text && error.IsResolvedBy(text.Text.Length)) {
+            inlineError = null;
+        }
+    }
+
+    /// <summary>The localized error line, or null when valid.</summary>
+    private string? InlineErrorMessage() => inlineError switch {
+        { Kind: TextEditErrorKind.TooShort } error => string.Format(
+            UiTextFormat("microblocks_qol_modoptions_error_min_length", "至少需要 {0} 个字符"),
+            error.MinLength),
+        { Kind: TextEditErrorKind.SaveFailed } => UiText("microblocks_qol_modoptions_error_save", "保存失败"),
+        _ => null
+    };
+
+    private void CancelInlineEdit() {
+        EndInlineEdit();
+        Audio.Play("event:/ui/main/button_back");
+    }
+
+    private void EndInlineEdit() {
+        if (inlineEditing is null) return;
+        inlineEditing = null;
+        inlineText = null;
+        inlineIme = "";
+        inlineError = null;
+        inlineLeftRepeat.Reset();
+        inlineRightRepeat.Reset();
+        ReleaseInlineInput();
+        if (menu is not null) menu.Focused = searchTarget == SearchTarget.None;
+    }
+
+    private void SubscribeInlineInput() {
+        if (inlineInputSubscribed) return;
+        inlineInputSubscribed = true;
+        TextInput.OnInput += OnInlineInput;
+        TextInputEXT.TextEditing += OnInlineEditing;
+    }
+
+    private void ReleaseInlineInput() {
+        if (!inlineInputSubscribed) return;
+        inlineInputSubscribed = false;
+        TextInput.OnInput -= OnInlineInput;
+        TextInputEXT.TextEditing -= OnInlineEditing;
+        MaterialTextInputFocus.Blur(this);
+    }
+
+    private static void SetTextInputRectangle(MaterialRect rect) {
+        float xScale = Engine.ViewWidth / ScreenWidth;
+        float yScale = Engine.ViewHeight / ScreenHeight;
+        TextInputEXT.SetInputRectangle(new Rectangle(
+            (int)(rect.X * xScale),
+            (int)(rect.Y * yScale),
+            Math.Max(1, (int)(rect.Width * xScale)),
+            Math.Max(1, (int)(rect.Height * yScale))
+        ));
+    }
+
+    private void OpenTextEntry(StringSettingEntry setting) {
+        if (textEntry is not null || Scene is null || menu is null) return;
+        CloseDropdown(playSound: false);
+        CloseCompositePopup(playSound: false);
+        Audio.Play("event:/ui/main/savefile_rename_start");
+        menu.Focused = false;
+        textEntry = new TextEntryOverlay(
+            setting.DisplayName,
+            setting.Value(),
+            setting.MaxLength,
+            setting.MinLength,
+            value => CommitStringSetting(setting, value),
+            () => {
+                textEntry = null;
+                if (menu is not null) menu.Focused = searchTarget == SearchTarget.None;
+            }
+        );
+        Scene.Add(textEntry);
+    }
+
+    private bool CommitStringSetting(StringSettingEntry setting, string value) {
+        try {
+            setting.Setter(value);
+            return true;
+        } catch (Exception exception) {
+            Logger.LogDetailed(exception, "MicroblocksQolUtils/MaterialModOptions");
+            return false;
+        }
+    }
+
+    private void CloseTextEntry() {
+        textEntry?.RemoveSelf();
+        textEntry = null;
+    }
+
+    /// <summary>
+    /// Opens the shared in-game prompt for an <see cref="OuiModOptionString"/> request.
+    /// </summary>
+    internal bool BeginStringEntry(OuiModOptionString optionString) {
+        if (menu is null || Scene is null || menu.Current is not { Disabled: false } item) return false;
+        if (!stringSettings.TryGetValue(item, out StringSettingEntry? entry)) {
+            string initial = optionString.StartingValue ?? "";
+            string label = item is TextMenu.Button button
+                ? button.Label
+                : TryGetLabel(item, out string itemLabel) ? itemLabel : "";
+            string displayName = DisplayNameFromLabel(label, initial);
+            Action<string>? apply = stringValueChangeField?.GetValue(optionString) as Action<string>;
+            string current = initial;
+            int maxLength = optionString.MaxValueLength > 0
+                ? optionString.MaxValueLength
+                : TextEditBuffer.UnboundedLength;
+            int minLength = Math.Clamp(optionString.MinValueLength, 0, maxLength);
+            entry = new StringSettingEntry(displayName, item,
+                () => current,
+                value => {
+                    current = value;
+                    apply?.Invoke(value);
+                    if (item is TextMenu.Button target)
+                        target.Label = Relabel(target.Label, displayName, value);
+                },
+                minLength, maxLength);
+            stringSettings[item] = entry;
+        }
+        // Drop the exit handlers; this request never enters the Oui.
+        stringValueChangeField?.SetValue(optionString, null);
+        stringExitField?.SetValue(optionString, null);
+        OpenStringEditor(entry, allowGameKeyboard: MInput.ControllerHasFocus);
+        return true;
+    }
+
+    private static string DisplayNameFromLabel(string label, string value) {
+        string name = label;
+        if (value.Length > 0 && name.EndsWith(value, StringComparison.Ordinal)) {
+            name = name[..^value.Length];
+        } else if (value.Length > 24 && name.EndsWith(value[..24] + "...", StringComparison.Ordinal)) {
+            name = name[..^(24 + 3)];
+        }
+        name = name.TrimEnd().TrimEnd(':', '：');
+        return name.Length > 0 ? name : "文本";
+    }
+
+    private static string Relabel(string label, string displayName, string value) {
+        if (label.StartsWith(displayName, StringComparison.Ordinal)) {
+            string rest = label[displayName.Length..].TrimStart();
+            if (rest.Length == 0) return displayName + ": " + value;
+            char separator = rest[0];
+            if (separator is ':' or '：') return $"{displayName}{separator} {value}";
+        }
+        return $"{displayName}: {value}";
     }
 
     private void RestoreTab(bool restoreSaved) {
@@ -578,10 +1081,7 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
         }
         menu.MinWidth = Math.Max(600f, ModOptionsLayout.Create(0f).Rows.Width - 54f);
         menu.RecalculateSize();
-        // During the normal update pass, TextMenu has already applied keyboard or mouse
-        // navigation. Preserve that live selection instead of restoring the tab's previous
-        // selection every frame; otherwise keyboard focus cannot move and a mouse hover after
-        // scrolling can restore the first item and pull the viewport back to the top.
+        // Preserve TextMenu's live selection instead of restoring the tab's previous one.
         int selection = invokeSelectionCallbacks ? tab.Selection : menu.Selection;
         if ((selection < 0 || selection >= menu.Items.Count || !CanSelect(menu.Items[selection]))
             && tab.Selection >= 0 && tab.Selection < menu.Items.Count
@@ -610,13 +1110,11 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
         Vector2 mouse = MaterialTouch.Position;
         if (MaterialTouch.PressedLeftButton) {
             if (layout.TabSearch.Contains(mouse)) {
-                SetSearchTarget(SearchTarget.Tabs);
-                Audio.Play("event:/ui/main/button_select");
+                FocusSearch(SearchTarget.Tabs, layout.TabSearch, mouse);
                 return true;
             }
             if (layout.SettingSearch.Contains(mouse)) {
-                SetSearchTarget(SearchTarget.Settings);
-                Audio.Play("event:/ui/main/button_select");
+                FocusSearch(SearchTarget.Settings, layout.SettingSearch, mouse);
                 return true;
             }
         }
@@ -642,7 +1140,45 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             SetSearchTarget(SearchTarget.None);
             return false;
         }
+        TextEditBuffer buffer = SearchBuffer(searchTarget);
+        if (TextEditShortcuts.Handle(buffer)) {
+            imeText = "";
+            SearchChanged();
+            return true;
+        }
+        UpdateSearchCaret(buffer);
         return true;
+    }
+
+    /// <summary>Focuses a search box and places the caret at the click.</summary>
+    private void FocusSearch(SearchTarget target, MaterialRect rect, Vector2 mouse) {
+        SetSearchTarget(target);
+        TextEditBuffer buffer = SearchBuffer(target);
+        TextEditGeometry.TextWindow window = TextEditGeometry.Window(buffer, rect.Width - 74f,
+            0.28f, UiFontWeight.Regular);
+        buffer.SetCursor(TextEditGeometry.IndexFromX(buffer, mouse.X - (rect.X + 54f), window,
+            0.28f, UiFontWeight.Regular), MaterialTextInputFocus.ShiftDown);
+        searchBlink.Reset();
+        Audio.Play("event:/ui/main/button_select");
+    }
+
+    private TextEditBuffer SearchBuffer(SearchTarget target) =>
+        target == SearchTarget.Tabs ? tabSearch : settingSearch;
+
+    private void UpdateSearchCaret(TextEditBuffer buffer) {
+        bool shift = MaterialTextInputFocus.ShiftDown;
+        // Left/right repeat while held; Home/End/Delete are single-shot.
+        bool left = searchLeftRepeat.Update(MaterialTextInputFocus.Down(Keys.Left),
+            Engine.RawDeltaTime);
+        bool right = searchRightRepeat.Update(MaterialTextInputFocus.Down(Keys.Right),
+            Engine.RawDeltaTime);
+        if (left) buffer.MoveLeft(shift);
+        else if (right) buffer.MoveRight(shift);
+        else if (MaterialTextInputFocus.Pressed(Keys.Home)) buffer.MoveHome(shift);
+        else if (MaterialTextInputFocus.Pressed(Keys.End)) buffer.MoveEnd(shift);
+        else if (MaterialTextInputFocus.Pressed(Keys.Delete)) buffer.Delete();
+        else return;
+        searchBlink.Reset();
     }
 
     private void SetSearchTarget(SearchTarget target) {
@@ -651,7 +1187,14 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
         bool isFocused = target != SearchTarget.None;
         searchTarget = target;
         imeText = "";
+        searchLeftRepeat.Reset();
+        searchRightRepeat.Reset();
+        if (wasFocused && !isFocused) {
+            tabSearch.CollapseSelection();
+            settingSearch.CollapseSelection();
+        }
         if (!wasFocused && isFocused) {
+            searchBlink.Reset();
             TextInput.OnInput += OnTextInput;
             TextInputEXT.TextEditing += OnTextEditing;
             MaterialTextInputFocus.Focus(this);
@@ -664,25 +1207,22 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
 
     private void OnTextInput(char character) {
         if (searchTarget == SearchTarget.None) return;
-        ref string value = ref searchTarget == SearchTarget.Tabs
-            ? ref tabSearchText
-            : ref settingSearchText;
-        if (character == '\b') {
-            if (value.Length == 0) return;
-            value = value[..^1];
-        } else if (!char.IsControl(character) && value.Length < SearchTextLimit) {
-            value += character;
-        } else {
-            return;
-        }
+        TextEditBuffer buffer = SearchBuffer(searchTarget);
+        bool changed = character == '\b'
+            ? buffer.Backspace()
+            : !char.IsControl(character) && buffer.Insert(character);
+        if (!changed) return;
         imeText = "";
+        searchBlink.Reset();
         SearchChanged();
     }
 
     private void OnTextEditing(string? text, int start, int length) {
         _ = start;
         _ = length;
-        if (searchTarget != SearchTarget.None) imeText = text ?? "";
+        if (searchTarget == SearchTarget.None) return;
+        imeText = text ?? "";
+        searchBlink.Reset();
     }
 
     private void SearchChanged() {
@@ -701,7 +1241,7 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
 
     private List<int> FilteredTabIndices() {
         List<int> result = [];
-        string search = tabSearchText.Trim();
+        string search = tabSearch.Text.Trim();
         for (int index = 0; index < tabs.Count; index++) {
             ModTab tab = tabs[index];
             if (search.Length == 0
@@ -714,7 +1254,7 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
     }
 
     private bool MatchesSettingSearch(ModTab tab, TextMenu.Item item) {
-        string search = settingSearchText.Trim();
+        string search = settingSearch.Text.Trim();
         if (search.Length == 0 || item is TextMenuExt.EaseInSubHeaderExt) return true;
         if (TryGetSearchLabel(item, out string label)
             && label.Contains(search, StringComparison.CurrentCultureIgnoreCase)) return true;
@@ -780,11 +1320,7 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
     private static bool IsWarningColor(Color color) =>
         color == Color.OrangeRed || color == Color.Goldenrod || color == Color.Red || color == Color.Yellow;
 
-    /// <summary>
-    /// A single tap always moves one minimum step.
-    /// Holding starts a smooth ramp.
-    /// Mouse / touch dragging keeps its pixel-linear mapping.
-    /// </summary>
+    /// <summary>A tap moves one step; holding ramps; dragging stays pixel-linear.</summary>
     private bool HandleRangeKeyboard() {
         if (menu?.Current is not { } item) {
             ResetKeyboardSlider();
@@ -899,11 +1435,14 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             }
         }
 
-        // Wheel input can also make Everest report the mouse as moved. Do not retarget the
-        // selection in that frame: selecting the row that was under the pointer before the
-        // scroll would immediately pull the scroll target back toward it.
+        // Do not retarget selection on a wheel-driven mouse-move frame.
         if (scrolled) return;
         if (!MaterialTouch.WasMoved && !MaterialTouch.PressedLeftButton) return;
+        if (skipClickAfterInlineExit) {
+            // The closing click only moves the highlight; it does not activate the row.
+            if (RowAt(mouse, layout) is { } hovered) SelectItem(hovered.Item);
+            return;
+        }
         int tabIndex = TabIndexAt(mouse, layout);
         if (tabIndex >= 0) {
             ModTab tab = tabs[tabIndex];
@@ -950,6 +1489,9 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             }
         } else if (IsCompositeMenu(item)) {
             OpenCompositePopup(item);
+        } else if (TryGetStringSetting(item, out StringSettingEntry? setting)) {
+            // Touch uses the published "text" target; desktop mouse edits in place.
+            if (!MaterialTouch.Connected) OpenStringEditor(setting!, allowGameKeyboard: false);
         } else {
             ActivateItem(item);
         }
@@ -1264,12 +1806,17 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             MaterialTouch.Suppress(this, motion, TouchContext);
             return;
         }
+        if (textEntry is not null) {
+            MaterialTouch.Publish(this, textEntry.InteractionTargets(), TouchContext + ":text-entry");
+            motion.Update([]);
+            return;
+        }
         List<MaterialInteractionTarget> targets = [
             new MaterialInteractionTarget("mod-options.search.tabs", layout.TabSearch,
-                Focused: searchTarget == SearchTarget.Tabs, TouchKind: "text", TouchText: tabSearchText,
+                Focused: searchTarget == SearchTarget.Tabs, TouchKind: "text", TouchText: tabSearch.Text,
                 TouchMaxLength: SearchTextLimit, TouchTextChanged: value => TouchSearch(SearchTarget.Tabs, value)),
             new MaterialInteractionTarget("mod-options.search.settings", layout.SettingSearch,
-                Focused: searchTarget == SearchTarget.Settings, TouchKind: "text", TouchText: settingSearchText,
+                Focused: searchTarget == SearchTarget.Settings, TouchKind: "text", TouchText: settingSearch.Text,
                 TouchMaxLength: SearchTextLimit, TouchTextChanged: value => TouchSearch(SearchTarget.Settings, value))
         ];
         // Modal popups own their entire input surface. Their existing hit testing
@@ -1297,6 +1844,14 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
                 if (placement.Rect.Bottom < layout.Rows.Y || placement.Rect.Y > layout.Rows.Bottom) continue;
                 targets.Add(new MaterialInteractionTarget(ItemKey(placement.Item), placement.Rect,
                     Focused: menu.Current == placement.Item));
+                if (TryGetStringSetting(placement.Item, out StringSettingEntry? stringSetting)) {
+                    // Only touch input uses the "text" target.
+                    targets.Add(new MaterialInteractionTarget(ItemKey(placement.Item) + ".text",
+                        TextControlRect(PrimaryRect(placement)), TouchKind: "text",
+                        TouchText: stringSetting!.Value(),
+                        TouchMaxLength: stringSetting.MaxLength,
+                        TouchTextChanged: value => CommitStringSetting(stringSetting, value)));
+                }
                 if (TryGetOption(placement.Item, out OptionSnapshot touchOption)
                     && touchOption.Kind == OptionKind.Range) {
                     // Only real ranges get a slider gesture; an enum is also a TextMenu.Slider
@@ -1316,15 +1871,15 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
 
     private void TouchSearch(SearchTarget target, string value) {
         SetSearchTarget(target);
-        if (target == SearchTarget.Tabs) tabSearchText = value;
-        else settingSearchText = value;
+        if (target == SearchTarget.Tabs) tabSearch.SetText(value);
+        else settingSearch.SetText(value);
         SearchChanged();
         SetSearchTarget(SearchTarget.None);
     }
 
     private void RenderTabs(ModOptionsLayout layout, MaterialPalette palette, float alpha) {
         MaterialSplitPageChrome.RenderNavigationSurface(layout.Navigation, palette, alpha);
-        RenderSearchBox(layout.TabSearch, tabSearchText, searchTarget == SearchTarget.Tabs,
+        RenderSearchBox(layout.TabSearch, tabSearch, searchTarget == SearchTarget.Tabs,
             UiText("microblocks_qol_modoptions_search_tabs", "搜索模组…"), "mod-options.search.tabs",
             palette, alpha);
         MaterialUiKit.Text(UiText("microblocks_qol_modoptions_mods", "模组与分类"),
@@ -1382,7 +1937,7 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             MaterialUiKit.Chip(tab.Version, new Vector2(layout.SettingSearch.X - 16f, layout.ContentHeader.Y + 13f),
                 palette, selected: false, alpha);
         }
-        RenderSearchBox(layout.SettingSearch, settingSearchText, searchTarget == SearchTarget.Settings,
+        RenderSearchBox(layout.SettingSearch, settingSearch, searchTarget == SearchTarget.Settings,
             UiText("microblocks_qol_modoptions_search_settings", "搜索当前设置…"),
             "mod-options.search.settings", palette, alpha);
 
@@ -1436,7 +1991,7 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             if (!renderedAny) {
                 string empty = FilteredTabIndices().Count == 0
                     ? UiText("microblocks_qol_modoptions_no_tabs", "没有匹配的模组")
-                    : string.IsNullOrWhiteSpace(settingSearchText)
+                    : string.IsNullOrWhiteSpace(settingSearch.Text)
                     ? UiText("microblocks_qol_modoptions_empty", "没有可用设置")
                     : UiText("microblocks_qol_modoptions_no_settings", "没有匹配的设置");
                 MaterialUiKit.Text(empty,
@@ -1485,6 +2040,19 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             RenderIntSlider(slider, rect, palette, alpha, enabled);
             return true;
         }
+        if (TryGetStringSetting(item, out StringSettingEntry? stringSetting)) {
+            MaterialRect control = TextControlRect(rect);
+            float labelWidth = control.X - rect.X - 62f;
+            if (ReferenceEquals(stringSetting, inlineEditing) && InlineErrorMessage() is { } reason) {
+                // Reserve room for the error reason.
+                float errorWidth = SystemTtfFont.MeasureAdvance(reason, 0.24f) + 24f;
+                labelWidth = Math.Max(80f, labelWidth - errorWidth);
+            }
+            RenderItemLabel(stringSetting!.DisplayName, rect, labelWidth, labelColor,
+                alpha, hasDescription);
+            RenderStringControl(stringSetting, control, palette, alpha, enabled);
+            return true;
+        }
         if (item is TextMenu.Button button) {
             MaterialRect action = ActionControlRect(rect);
             RenderItemLabel(button.Label, rect, action.X - rect.X - 62f, labelColor, alpha,
@@ -1499,7 +2067,7 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
                 hasDescription);
             string value = setting.Values.Count == 0
                 ? UiText("microblocks_qol_modoptions_unbound", "未绑定")
-                : string.Format(UiText("microblocks_qol_modoptions_bound", "已绑定 {0} 项"), setting.Values.Count);
+                : string.Format(UiTextFormat("microblocks_qol_modoptions_bound", "已绑定 {0} 项"), setting.Values.Count);
             RenderActionControl(action, value, palette, alpha, enabled);
             return true;
         }
@@ -1617,6 +2185,67 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             palette.Primary * (alpha * (enabled ? 1f : 0.45f)));
     }
 
+    private void RenderStringControl(StringSettingEntry setting, MaterialRect control,
+        MaterialPalette palette, float alpha, bool enabled) {
+        bool editing = ReferenceEquals(setting, inlineEditing);
+        bool invalid = editing && inlineError is not null;
+        MaterialUi.RoundedRect(control.X, control.Y, control.Width, control.Height, 16f,
+            palette.Surface * (0.76f * alpha));
+        MaterialUi.RoundedOutline(control.X, control.Y, control.Width, control.Height, 16f,
+            editing ? 2f : 1f,
+            (editing ? (invalid ? Color.OrangeRed : palette.Primary) : palette.Outline)
+            * (editing ? alpha : alpha * 0.52f));
+        if (invalid) {
+            // The reason sits left of the field.
+            MaterialUiKit.Text(InlineErrorMessage() ?? "",
+                new Vector2(control.X - 18f, control.Center.Y), new Vector2(1f, 0.5f),
+                MaterialTextRole.Caption, ErrorTextColor, alpha, scaleOverride: 0.24f);
+        }
+        float textWidth = control.Width - 62f;
+        string shown;
+        bool empty;
+        Color textColor;
+        if (editing && inlineText is not null) {
+            TextEditGeometry.TextWindow window = TextEditGeometry.Window(inlineText, textWidth,
+                0.27f, UiFontWeight.Bold);
+            int caret = Math.Clamp(window.CaretOffset, 0, window.Text.Length);
+            string before = window.Text[..caret];
+            string after = window.Text[caret..];
+            RenderTextSelection(inlineText, window, control.X + 15f, control.Center.Y, palette,
+                alpha, 0.27f, UiFontWeight.Bold);
+            shown = before + inlineIme + after;
+            empty = shown.Length == 0;
+            textColor = palette.OnSurface;
+            if (inlineBlink.Visible) {
+                float caretWidth = SystemTtfFont.MeasureAdvance(before + inlineIme, 0.27f,
+                    UiFontWeight.Bold);
+                float caretX = Math.Min(control.Right - 36f, control.X + 15f + caretWidth);
+                MaterialUi.Line(new Vector2(caretX, control.Y + 8f),
+                    new Vector2(caretX, control.Bottom - 8f), 2f, palette.Primary);
+            }
+            SetTextInputRectangle(control);
+        } else {
+            shown = setting.Value();
+            empty = shown.Length == 0;
+            textColor = empty ? palette.OnSurfaceVariant * 0.72f : palette.OnSurface;
+            MaterialUiKit.Icon("edit", new Vector2(control.Right - 26f, control.Center.Y), 20f,
+                enabled ? palette.Primary : palette.OnSurfaceVariant * 0.5f, alpha);
+        }
+        // Draw by advance so leading and trailing spaces keep their width.
+        SystemTtfFont.DrawAdvance(MaterialTextUtil.Ellipsize(
+                empty ? UiText("microblocks_qol_modoptions_text_placeholder", "点击输入") : shown,
+                textWidth, 0.27f, UiFontWeight.Bold, byAdvance: true),
+            new Vector2(control.X + 15f, control.Center.Y), new Vector2(0f, 0.5f), 0.27f,
+            (enabled ? textColor : textColor * 0.45f) * alpha, UiFontWeight.Bold);
+    }
+
+    private static MaterialRect TextControlRect(MaterialRect rect) => new(
+        rect.Right - 504f,
+        rect.Center.Y - 24f,
+        480f,
+        48f
+    );
+
     private static void RenderActionControl(MaterialRect control, string value, MaterialPalette palette,
         float alpha, bool enabled) {
         MaterialUi.RoundedRect(control.X, control.Y, control.Width, control.Height, 16f,
@@ -1649,8 +2278,8 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
         }
     }
 
-    private void RenderSearchBox(MaterialRect rect, string value, bool focused, string placeholder,
-        string interactionKey, MaterialPalette palette, float alpha) {
+    private void RenderSearchBox(MaterialRect rect, TextEditBuffer buffer, bool focused,
+        string placeholder, string interactionKey, MaterialPalette palette, float alpha) {
         MaterialUi.RoundedRect(rect.X, rect.Y, rect.Width, rect.Height, rect.Height / 2f,
             (focused ? palette.SurfaceHighest : palette.SurfaceHigh) * (0.96f * alpha));
         motion.RenderStateLayer(interactionKey, rect, rect.Height / 2f, palette.Primary, alpha);
@@ -1660,27 +2289,53 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
         }
         MaterialUiKit.Icon("search", new Vector2(rect.X + 27f, rect.Center.Y), 22f,
             focused ? palette.Primary : palette.OnSurfaceVariant, alpha);
-        string shown = value + (focused ? imeText : "");
-        string text = shown.Length == 0 ? placeholder : shown;
-        Color color = shown.Length == 0 ? palette.OnSurfaceVariant * 0.64f : palette.OnSurface;
+        float textWidth = rect.Width - 74f;
         Vector2 textPosition = new(rect.X + 54f, rect.Center.Y);
-        string visibleText = MaterialTextUtil.Ellipsize(text, rect.Width - 74f, 0.28f);
-        SystemTtfFont.DrawVisual(visibleText, textPosition, new Vector2(0f, 0.5f), 0.28f, color * alpha);
-        if (focused && Scene.BetweenInterval(0.5f)) {
-            string visibleInput = MaterialTextUtil.Ellipsize(shown, rect.Width - 74f, 0.28f);
-            float caretX = textPosition.X + SystemTtfFont.MeasureVisible(visibleInput, 0.28f).X + 2f;
+        string before = "";
+        string after = buffer.Text;
+        if (focused) {
+            TextEditGeometry.TextWindow window = TextEditGeometry.Window(buffer, textWidth, 0.28f,
+                UiFontWeight.Regular);
+            int caret = Math.Clamp(window.CaretOffset, 0, window.Text.Length);
+            before = window.Text[..caret];
+            after = window.Text[caret..];
+            RenderTextSelection(buffer, window, textPosition.X, rect.Center.Y, palette, alpha,
+                0.28f, UiFontWeight.Regular);
+        }
+        string shown = before + (focused ? imeText : "") + after;
+        bool empty = shown.Length == 0;
+        string text = empty ? placeholder : shown;
+        Color color = empty ? palette.OnSurfaceVariant * 0.64f : palette.OnSurface;
+        // Same origin as the caret, so spaces do not shift the run.
+        SystemTtfFont.DrawAdvance(
+            MaterialTextUtil.Ellipsize(text, textWidth, 0.28f, byAdvance: true), textPosition,
+            new Vector2(0f, 0.5f), 0.28f, color * alpha);
+        if (focused && searchBlink.Visible) {
+            float caretX = Math.Min(rect.Right - 12f, textPosition.X
+                + SystemTtfFont.MeasureAdvance(before + imeText, 0.28f) + 2f);
             MaterialUi.Line(new Vector2(caretX, rect.Y + 9f), new Vector2(caretX, rect.Bottom - 9f),
                 2f, palette.Primary * alpha);
         }
         if (!focused) return;
-        float xScale = Engine.ViewWidth / ScreenWidth;
-        float yScale = Engine.ViewHeight / ScreenHeight;
-        TextInputEXT.SetInputRectangle(new Rectangle(
-            (int)(rect.X * xScale),
-            (int)(rect.Y * yScale),
-            Math.Max(1, (int)(rect.Width * xScale)),
-            Math.Max(1, (int)(rect.Height * yScale))
-        ));
+        SetTextInputRectangle(rect);
+    }
+
+    /// <summary>
+    /// Draws the selection highlight behind a text run, clipped to the visible window.
+    /// </summary>
+    private static void RenderTextSelection(TextEditBuffer buffer, TextEditGeometry.TextWindow window,
+        float textX, float centerY, MaterialPalette palette, float alpha, float scale,
+        UiFontWeight weight) {
+        if (!buffer.HasSelection) return;
+        int from = Math.Clamp(buffer.SelectionStart - window.Start, 0, window.Text.Length);
+        int to = Math.Clamp(buffer.SelectionStart + buffer.SelectionLength - window.Start, 0,
+            window.Text.Length);
+        if (to <= from) return;
+        float left = textX + SystemTtfFont.MeasureAdvance(window.Text[..from], scale, weight);
+        float right = textX + SystemTtfFont.MeasureAdvance(window.Text[..to], scale, weight);
+        if (right - left <= 0.5f) return;
+        MaterialUi.RoundedRect(left, centerY - 11f, right - left, 22f, 4f,
+            palette.Primary * (alpha * 0.30f));
     }
 
     private void RenderDropdown(ModOptionsLayout layout, MaterialPalette palette, float alpha) {
@@ -2179,8 +2834,19 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             && MicroblocksQolUtilsModule.Settings.ReplaceEverestModOptions
             && self.GetUI<MaterialModOptions>() is { } material) {
             next = material;
+        } else if (next is OuiModOptionString optionString
+            && MicroblocksQolUtilsModule.Settings.ReplaceEverestModOptions
+            && self.GetUI<MaterialModOptions>() is { } page
+            && page.Selected && page.Visible
+            && page.BeginStringEntry(optionString)) {
+            // Show the in-game text prompt instead of Everest's page.
+            return EmptyRoutine();
         }
         return orig(self, next);
+    }
+
+    private static IEnumerator EmptyRoutine() {
+        yield break;
     }
 
     private static bool TrySplitModuleHeader(string value, out string title, out string version) {
@@ -2278,6 +2944,19 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
             : value;
     }
 
+    /// <summary>
+    /// Dialog lookup that preserves <c>{0}</c> placeholders;
+    /// <see cref="Dialog.Clean"/> strips them.
+    /// </summary>
+    private static string UiTextFormat(string key, string fallback) {
+        string value = Dialog.Has(key) ? Dialog.Get(key) : "";
+        return string.IsNullOrWhiteSpace(value)
+               || value == key
+               || value == $"[{key}]"
+            ? fallback
+            : value;
+    }
+
     private delegate IEnumerator GotoRoutineOrig(Overworld self, Oui next);
     private delegate IEnumerator GotoRoutineDetour(GotoRoutineOrig orig, Overworld self, Oui next);
 
@@ -2294,6 +2973,24 @@ public sealed class MaterialModOptions : Oui, IMaterialAcrylicPage, IMaterialAcr
     }
 
     private readonly record struct TabVisual(string Icon, Color Accent);
+
+    private sealed class StringSettingEntry(
+        string displayName,
+        TextMenu.Item item,
+        Func<string> getter,
+        Action<string> setter,
+        int minLength,
+        int maxLength
+    ) {
+        public string DisplayName { get; } = displayName;
+        public TextMenu.Item Item { get; } = item;
+        public Func<string> Getter { get; } = getter;
+        public Action<string> Setter { get; } = setter;
+        public int MinLength { get; } = minLength;
+        public int MaxLength { get; } = maxLength;
+
+        public string Value() => Getter();
+    }
 
     private readonly record struct OptionSnapshot(
         string Label,
