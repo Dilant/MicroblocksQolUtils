@@ -1722,12 +1722,13 @@ mod tests {
         ffmpeg::init().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let sfx = dir.path().join("run.mkv.sfxchunks");
-        let bgm = sfx.with_extension("bgmchunks");
         let mixed = dir.path().join("mixed.f32");
-        journal(&bgm, &[]);
-        for (path, bus) in [(&sfx, 1), (&bgm, 3)] {
-            let mut writer = BufWriter::new(File::create(path).unwrap());
-            writer.write_all(SIDECAR_MAGIC).unwrap();
+        journal(&sfx, &[]);
+        // Legacy recordings keep the captured music on the shared sidecar, where the
+        // native planner still applies the per-room read cursor policy.
+        let mut writer = BufWriter::new(File::create(&sfx).unwrap());
+        writer.write_all(SIDECAR_MAGIC).unwrap();
+        for bus in [1, 3] {
             for second in 0..12 {
                 let samples = (0..8000)
                     .flat_map(|i| {
@@ -1751,8 +1752,8 @@ mod tests {
                 )
                 .unwrap();
             }
-            writer.flush().unwrap();
         }
+        writer.flush().unwrap();
         let mut clips = vec![
             clip(0.0, 1.0),
             clip(2.0, 1.0),
@@ -1808,12 +1809,101 @@ mod tests {
         let mapping =
             HashMap::from([("music/a".into(), dir.path().join("must-not-be-opened.wav"))]);
         create_empty_mix(&mixed, spec).unwrap();
-        mix_captured_bgm(&bgm, &mixed, sensitive, &mapping, spec).unwrap();
-        mix_bgm_tracks(&bgm, &mixed, sensitive, &mapping, spec).unwrap();
+        mix_captured_bgm(&sfx, &mixed, sensitive, &mapping, spec).unwrap();
+        mix_bgm_tracks(&sfx, &mixed, sensitive, &mapping, spec).unwrap();
         let bytes = fs::read(&mixed).unwrap();
         for (frame, source) in [(0, 32000), (7999, 39999), (8000, 48000), (15999, 55999)] {
             let actual = f32::from_le_bytes(bytes[frame * 8..frame * 8 + 4].try_into().unwrap());
             assert!((actual - source as f32 / 200000.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn rendered_bgm_sidecar_keeps_its_output_timeline_across_video_edits() {
+        ffmpeg::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let sfx = dir.path().join("run.mkv.sfxchunks");
+        let bgm = sfx.with_extension("bgmchunks");
+        let mixed = dir.path().join("mixed.f32");
+        // SFX keeps source-clock timestamps; event-rendered BGM is already on the
+        // output timeline, so the two offsets diverge after each edit.
+        let mut sfx_writer = BufWriter::new(File::create(&sfx).unwrap());
+        sfx_writer.write_all(SIDECAR_MAGIC).unwrap();
+        for second in 0..12 {
+            let samples = (0..8000)
+                .flat_map(|i| [(second * 8000 + i) as f32 / 2000000.0; 2])
+                .collect();
+            write_audio_chunk(
+                &mut sfx_writer,
+                &AudioChunk {
+                    media_time_nanos: second * 1_000_000_000,
+                    sample_rate: 8000,
+                    channels: 2,
+                    bus_id: 1,
+                    samples,
+                },
+            )
+            .unwrap();
+        }
+        sfx_writer.flush().unwrap();
+        let mut bgm_writer = BufWriter::new(File::create(&bgm).unwrap());
+        bgm_writer.write_all(SIDECAR_MAGIC).unwrap();
+        for second in 0..7 {
+            let samples = (0..8000)
+                .flat_map(|i| [(second * 8000 + i) as f32 / 200000.0; 2])
+                .collect();
+            write_audio_chunk(
+                &mut bgm_writer,
+                &AudioChunk {
+                    media_time_nanos: second * 1_000_000_000,
+                    sample_rate: 8000,
+                    channels: 2,
+                    bus_id: 3,
+                    samples,
+                },
+            )
+            .unwrap();
+        }
+        bgm_writer.flush().unwrap();
+        let mut clips = vec![
+            clip(0.0, 1.0),
+            clip(2.0, 1.0),
+            clip(4.0, 1.0),
+            clip(6.0, 1.0),
+            clip(8.0, 1.0),
+            clip(10.0, 1.0),
+            clip(11.0, 1.0),
+        ];
+        clips[2].bgm_follows_video = true;
+        clips[3].bgm_follows_video = true;
+        let sources = [0, 16000, 32000, 48000, 64000, 80000, 88000];
+        for reconstruct in [true, false] {
+            assert!(
+                build_audio_track(
+                    &sfx,
+                    &clips,
+                    &mixed,
+                    &dir.path().join("rendered.m4a"),
+                    reconstruct,
+                    None
+                )
+                .unwrap()
+            );
+            let bytes = fs::read(&mixed).unwrap();
+            assert_eq!(bytes.len(), 7 * 8000 * 8);
+            for index in 0..7 {
+                for offset in [0, 1, 4000, 7999] {
+                    let frame = index * 8000 + offset;
+                    let actual =
+                        f32::from_le_bytes(bytes[frame * 8..frame * 8 + 4].try_into().unwrap());
+                    let expected =
+                        (sources[index] + offset) as f32 / 2000000.0 + frame as f32 / 200000.0;
+                    assert!(
+                        (actual - expected).abs() < 1e-6,
+                        "reconstruct={reconstruct}, clip={index}, offset={offset}: {actual} != {expected}"
+                    );
+                }
+            }
         }
     }
 

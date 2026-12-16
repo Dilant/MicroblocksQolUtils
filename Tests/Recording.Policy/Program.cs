@@ -41,12 +41,34 @@ foreach (var (room, expected) in new[] { (normal, false), (sensitive, true), (no
     session.Level = room.Name;
     Call("ObserveRoom", level);
     Check(State<bool>("reconstructBgm"), "room exception changed the run-wide mode");
-    Check(State<bool>("recordingRoomBgmFollowsVideo") == expected, $"wrong room policy: {room.Name}");
+    Check(State<bool>("recordingRoomRhythmSensitive") == expected, $"wrong room policy: {room.Name}");
     Check(State<string>("recordingRoomName") == room.Name, "stale room name");
 }
 settings.BgmMode = BgmRecordingMode.CaptureGameMix;
 Call("BeginRun", level);
 Check(!State<bool>("reconstructBgm"), "explicit game-mix mode was ignored");
+
+// A room can declare itself rhythm-sensitive instead of hoping its entity names match,
+// and the level-wide flag covers hand-built rhythm systems entirely.
+var declared = Bare<LevelData>();
+declared.Name = "declared"; declared.Entities = [new EntityData { Name = "mqol/rhythm" }]; declared.Triggers = [];
+map.Levels = [normal, sensitive, triggered, declared];
+foreach (var (room, expected) in new[] { (declared, true), (normal, false) }) {
+    session.Level = room.Name;
+    Call("ObserveRoom", level);
+    Check(State<bool>("recordingRoomRhythmSensitive") == expected,
+        $"explicit rhythm marker not honoured in {room.Name}");
+}
+session.Flags = ["mqol_rhythm"];
+session.Level = normal.Name;
+Call("ObserveRoom", level);
+Check(State<bool>("recordingRoomRhythmSensitive"), "the level-wide rhythm flag was ignored");
+session.Flags = [];
+Call("ObserveRoom", level);
+level.Session.Level = sensitive.Name;
+Call("ObserveRoom", level);
+level.Session.Level = normal.Name;
+Call("ObserveRoom", level);
 
 // Exercise actual clip creation for BOTH sinks with a deterministic stopped clock.
 // No native handle, files, hooks, Steam process or game settings are touched.
@@ -82,7 +104,7 @@ var saved = AutoRecorder.CaptureTimeline(level)!;
 session.Level = sensitive.Name;
 AutoRecorder.RestoreTimeline(level, saved);
 Call("ObserveRoom", level); Call("StartBranchAtCurrentTime", false);
-Check(State<bool>("branchBgmFollowsVideo"), "restored branch inherited the saved room's policy");
+Check(State<bool>("branchRhythmSensitive"), "restored branch inherited the saved room's policy");
 Check(saved.Clips.Select(c => c.BgmFollowsVideo).SequenceEqual([false, true, false]),
     "restore retroactively changed saved room policies");
 // A very short room is still retained when splitting for metadata only.

@@ -67,6 +67,8 @@ internal static class AudioReplayTests {
             [new(0, 1, "event:/missing/replay-regression", "start", Bus: "music")], sidecar, 1),
             "Missing music event was reported as success");
         TestStreamPrime(studio, output);
+        TestStreamSeams(studio, output);
+        TestLongStream(studio, output);
         TestModBank(studio, output);
         TestSfx(studio, output);
     }
@@ -102,6 +104,106 @@ internal static class AudioReplayTests {
                 Check(lead < reference + 0.03, $"Streamed BGM started with {lead:F3}s of silence");
             }
         }
+    }
+
+    private static void TestStreamSeams(FMOD.Studio.System studio, string output) {
+        // A streamed loop restarts the streaming sound at every loop point, and a seek
+        // drops its buffer. FMOD decodes the next data on its wall-clock stream thread,
+        // so a render that runs flat out mixes those blocks as silence — and
+        // getOpenState never reports starving there. The renderer pauses the virtual
+        // timeline for a few milliseconds at those two boundaries instead.
+        const string looping = "event:/music/lvl3/explore";
+        Ok(studio.getEvent(looping, out var description));
+        Ok(description.isStream(out bool stream)); Check(stream, "Test loop is not streamed");
+        string sidecar = Path.Combine(output, "stream-seams.bgmchunks");
+        // The event loops every ~9 s; 22 s crosses the loop point twice.
+        Check(AudioEventReplayRenderer.RenderCommandsToSidecar(
+            [new(0, 1, looping, "start", Bus: "music")], sidecar, 22), "Loop seam render failed");
+        double loopSilence = LongestSilence(ReadSamples(sidecar), 0.2, 21.9);
+        Console.WriteLine($"Streamed loop longest silence after the opening: {loopSilence * 1000:F1}ms");
+        Check(loopSilence < 0.02, $"Streamed loop mixed {loopSilence:F3}s of silence at its loop point");
+        string seekSidecar = Path.Combine(output, "stream-seek.bgmchunks");
+        Check(AudioEventReplayRenderer.RenderCommandsToSidecar([
+            new(0, 1, looping, "start", Bus: "music"),
+            new(4_000_000_000UL, 1, looping, "setTimelinePosition", Bus: "music", Value: 6000)
+        ], seekSidecar, 12), "Stream seek render failed");
+        double seekSilence = LongestSilence(ReadSamples(seekSidecar), 0.2, 11.9);
+        Console.WriteLine($"Streamed seek longest silence: {seekSilence * 1000:F1}ms");
+        Check(seekSilence < 0.02, $"Streamed seek mixed {seekSilence:F3}s of silence");
+        // A long streamed event (263 s) seeks like a fresh stream: right after
+        // setTimelinePosition FMOD reports PLAYING again while the new data is still
+        // being decoded, so a pause that does not pump the studio leaves a gap here.
+        const string longEvent = "event:/music/remix/04_cliffside";
+        Ok(studio.getEvent(longEvent, out var longDescription));
+        Ok(longDescription.isStream(out bool longStream)); Check(longStream, "Test event is not streamed");
+        string longSeekSidecar = Path.Combine(output, "stream-long-seek.bgmchunks");
+        Check(AudioEventReplayRenderer.RenderCommandsToSidecar([
+            new(0, 1, longEvent, "start", Bus: "music"),
+            new(5_000_000_000UL, 1, longEvent, "setTimelinePosition", Bus: "music", Value: 6000)
+        ], longSeekSidecar, 9), "Stream long seek render failed");
+        double longSeekSilence = LongestSilence(ReadSamples(longSeekSidecar), 0.2, 8.9);
+        Console.WriteLine($"Long streamed seek longest silence: {longSeekSilence * 1000:F1}ms");
+        Check(longSeekSilence < 0.02, $"Long streamed seek mixed {longSeekSilence:F3}s of silence");
+        // A long stream keeps playing while another streamed voice seeks: the pause that
+        // pumps the studio for the seek must not interrupt the stream that is still running.
+        string concurrentSeekSidecar = Path.Combine(output, "stream-concurrent-seek.bgmchunks");
+        Check(AudioEventReplayRenderer.RenderCommandsToSidecar([
+            new(0, 1, longEvent, "start", Bus: "music"),
+            new(500_000_000UL, 2, looping, "start", Bus: "music"),
+            new(5_000_000_000UL, 2, looping, "setTimelinePosition", Bus: "music", Value: 6000)
+        ], concurrentSeekSidecar, 12), "Concurrent stream seek render failed");
+        double concurrentSilence = LongestSilence(ReadSamples(concurrentSeekSidecar), 0.2, 11.9);
+        Console.WriteLine($"Concurrent long stream + seek longest silence: {concurrentSilence * 1000:F1}ms");
+        Check(concurrentSilence < 0.02,
+            $"Seeking one stream silenced a playing long stream ({concurrentSilence:F3}s)");
+        // A freshly started stream can report Ready for one probe and drop back to
+        // SETPOSITION while FMOD is still opening it. A prime that ended on that probe
+        // used to leave the opening second mixed as silence (the next pause only came
+        // with the 1 s periodic prime); the voice has to be handed back for priming.
+        const string waterfall = "event:/env/local/waterfall_small_main";
+        Ok(studio.getEvent(waterfall, out var waterfallDescription));
+        Ok(waterfallDescription.isStream(out bool waterfallStream));
+        Check(waterfallStream, "Test opening sound is not streamed");
+        string openingSidecar = Path.Combine(output, "stream-opening.bgmchunks");
+        Check(AudioEventReplayRenderer.RenderCommandsToSidecar([
+            new(0, 1, waterfall, "start", Bus: "sfx"),
+            new(0, 2, waterfall, "start", Bus: "sfx")
+        ], openingSidecar, 3), "Stream opening render failed");
+        double openingSilence = LongestSilence(ReadSamples(openingSidecar), 0, 2.9);
+        Console.WriteLine($"Fresh stream opening longest silence: {openingSilence * 1000:F1}ms");
+        Check(openingSilence < 0.1,
+            $"A fresh stream opened with {openingSilence:F3}s of digital silence");
+    }
+
+    private static void TestLongStream(FMOD.Studio.System studio, string output) {
+        // A 23 s streamed sound whose event timeline loops every ~2 s without restarting
+        // the sound: the render must keep giving the stream thread wall time.
+        const string waterfall = "event:/env/local/waterfall_small_main";
+        Ok(studio.getEvent(waterfall, out var description));
+        Ok(description.isStream(out bool stream)); Check(stream, "Test long stream is not streamed");
+        string journalPath = Path.Combine(output, "long-stream.sfxevents");
+        using (var journal = new AudioEventJournal(journalPath)) {
+            journal.Start(0);
+            journal.Accept(new(0, 1, waterfall, "start", Bus: "sfx"));
+            journal.Finish(true);
+        }
+        string sidecar = Path.Combine(output, "long-stream.sfxchunks");
+        RecordingClip[] clip = [new("run.mkv", 0, 9, "", 0)];
+        Check(AudioEventReplayRenderer.RenderToSidecar(journalPath, sidecar, clip), "Long stream render failed");
+        double silence = LongestSilence(ReadSamples(sidecar), 0.2, 8.9);
+        Console.WriteLine($"Long streamed sound longest silence: {silence * 1000:F1}ms");
+        Check(silence < 0.02, $"Long streamed sound mixed {silence:F3}s of silence");
+    }
+
+    /// <summary>Longest run of digital silence inside [from, to), in seconds.</summary>
+    private static double LongestSilence(float[] samples, double from, double to) {
+        int start = (int)(from * 48000) * 2, end = Math.Min(samples.Length, (int)(to * 48000) * 2);
+        long run = 0, longest = 0;
+        for (int i = start; i < end; i += 2) {
+            if (Math.Abs(samples[i]) < 1e-7f) { run++; longest = Math.Max(longest, run); }
+            else run = 0;
+        }
+        return longest / 48000d;
     }
 
     private static double LeadingSilence(float[] samples, double from) {

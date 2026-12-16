@@ -1743,7 +1743,8 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
             Toggle("保留死亡前的失败尝试", () => settings.RecordingKeepFailedAttempts, value => settings.RecordingKeepFailedAttempts = value),
             Toggle("切面自动存档（保持视频连续）", () => settings.RecordingAutoSaveOnTransition,
                 value => settings.RecordingAutoSaveOnTransition = value),
-            EnumRow("BGM 拼接", () => settings.BgmMode, value => settings.BgmMode = value),
+            EnumRow(Localized("modoptions_microblocksqolutils_bgmmode", "BGM 拼接"),
+                () => settings.BgmMode, value => settings.BgmMode = value),
             Toggle("剪辑冻结帧", () => settings.RecordingRemoveFreezeFrames, value => settings.RecordingRemoveFreezeFrames = value, highlightWhenOn: true),
             Range("录制帧率", () => settings.RecordingFrameRate, value => settings.RecordingFrameRate = value,
                 30, 120, 30, value => $"{value} FPS"),
@@ -2356,6 +2357,10 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         return unit == 0 ? $"{value:0} {units[unit]}" : $"{value:0.#} {units[unit]}";
     }
 
+    /// <summary>Dialog text when the key exists, otherwise the built-in fallback.</summary>
+    private static string Localized(string key, string fallback) =>
+        Dialog.Has(key) ? Dialog.Clean(key) : fallback;
+
     private static string FormatEnum<T>(T value) where T : struct, Enum => value switch {
         MiniMapShape.Circle => "圆形",
         MiniMapShape.Square => "方形",
@@ -2380,8 +2385,12 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         GoldenRecordingDeath.Save => "保存录像",
         RecordingPolicy.EveryRoom => "完整流程",
         RecordingPolicy.GoldenRunsOnly => "仅金草莓",
-        BgmRecordingMode.CaptureGameMix => "跟随游戏现场",
-        BgmRecordingMode.SfxOnlyWithPostMix => "自动对齐与拼接",
+        // Localised: both locale files carry the option names, and the Chinese
+        // literal stays as the fallback when a language does not.
+        BgmRecordingMode.CaptureGameMix => Localized("modoptions_microblocksqolutils_bgmmode_live",
+            "保留游戏现场"),
+        BgmRecordingMode.SfxOnlyWithPostMix => Localized("modoptions_microblocksqolutils_bgmmode_seamless",
+            "自动无缝拼接"),
         CollisionBoxDisplayMode.Hidden => "不显示碰撞箱",
         CollisionBoxDisplayMode.Visible => "显示碰撞箱",
         CollisionBoxDisplayMode.Only => "只显示碰撞箱",

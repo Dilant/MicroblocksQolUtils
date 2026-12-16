@@ -13,6 +13,7 @@
     <Compile Include="../../Source/AudioEventJournal.cs" Link="AudioEventJournal.cs"/>
     <Compile Include="../../Source/AudioEventCapture.cs" Link="AudioEventCapture.cs"/>
     <Compile Include="../../Source/MusicCapture.cs" Link="MusicCapture.cs"/>
+    <Compile Include="../../Source/MusicTrackIds.cs" Link="MusicTrackIds.cs"/>
     <Compile Include="../../Source/MusicJournal.cs" Link="MusicJournal.cs"/>
     <Compile Include="../../Source/CaptureSubscription.cs" Link="CaptureSubscription.cs"/><Compile Include="../../Source/CaptureFramePool.cs" Link="CaptureFramePool.cs"/>
     <Compile Include="../../Source/FmodSfxTap.cs" Link="FmodSfxTap.cs"/>

@@ -27,6 +27,10 @@ pub struct FinalizePlan {
     /// Death replays can reuse the live encoder's packets instead of encoding twice.
     pub prefer_video_copy: bool,
     pub bgm_event_map_file: String,
+    /// Frozen-video windows measured while capturing. `Some` is authoritative: an
+    /// empty list means the recording simply has no frozen video. `None` keeps the
+    /// legacy whole-file scan for recordings made before the markers existed.
+    pub freeze_markers: Option<Vec<FreezeSegment>>,
 }
 
 impl Default for FinalizePlan {
@@ -41,6 +45,7 @@ impl Default for FinalizePlan {
             remove_freeze_frames: false,
             prefer_video_copy: false,
             bgm_event_map_file: String::new(),
+            freeze_markers: None,
         }
     }
 }
@@ -61,12 +66,13 @@ pub struct FinalizeClip {
     pub bgm_follows_video: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct FreezeSegment {
-    start_seconds: f64,
-    end_seconds: f64,
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct FreezeSegment {
+    pub start_seconds: f64,
+    pub end_seconds: f64,
 }
 
+// Keep in sync with RecordingFreezeMarkers.GapMultiplier (C#).
 const FREEZE_GAP_MULTIPLIER: f64 = 1.5;
 
 #[derive(Debug, Clone, Copy)]
@@ -219,7 +225,13 @@ pub fn finalize_with_progress(
 
     let source_path = Path::new(&plan.clips[0].source);
     let effective_clips = if plan.remove_freeze_frames {
-        let freezes = detect_freeze_segments(source_path, plan.fps)?;
+        // Capture-time markers are authoritative. They are attributed to the room they
+        // happened in, so a rhythm room can keep its frozen phase, and they cost no
+        // extra whole-file decode. Only older recordings fall back to the scan.
+        let freezes = match &plan.freeze_markers {
+            Some(markers) => markers.clone(),
+            None => detect_freeze_segments(source_path, plan.fps)?,
+        };
         remove_freeze_segments(&plan.clips, &freezes)
     } else {
         plan.clips.iter().map(Clone::clone).collect()
@@ -417,6 +429,9 @@ fn validate_plan(plan: &FinalizePlan) -> Result<(), FinalizeError> {
     Ok(())
 }
 
+/// Legacy fallback for recordings made before capture observed frozen spans itself.
+/// It re-decodes the whole source and cannot tell which room froze, so a rhythm room's
+/// frozen phase is cut along with everything else; new recordings carry markers.
 fn detect_freeze_segments(path: &Path, fps: u32) -> Result<Vec<FreezeSegment>, FinalizeError> {
     let mut input = format::input(path).map_err(|source| FinalizeError::OpenInput {
         path: path.to_owned(),
@@ -637,6 +652,11 @@ impl<'a> TimelineSelection<'a> {
     }
 }
 
+/// Rounds a colliding source tick up so output PTS stays strictly increasing.
+fn monotonic_output_pts(timestamp: i64, last_pts: i64) -> i64 {
+    timestamp.max(last_pts.saturating_add(1))
+}
+
 struct TimelineOutput {
     output: format::context::Output,
     encoder: encoder::video::Encoder,
@@ -820,9 +840,7 @@ impl TimelineOutput {
     }
 
     fn send_converted(&mut self, timestamp: i64) -> Result<(), FinalizeError> {
-        if timestamp <= self.last_pts {
-            return Ok(());
-        }
+        let timestamp = monotonic_output_pts(timestamp, self.last_pts);
         self.last_pts = timestamp;
         self.converted.set_pts(Some(timestamp));
         self.encoder
@@ -935,6 +953,37 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
+    fn quantized_source_ticks_do_not_drop_frames() {
+        // A 1 ms-quantized 60 fps source must not lose frames to PTS rounding.
+        let (layout_ms, clip_ms) = (38_022_i64, 49_997_i64);
+        let mut dropped_last = -1;
+        let mut dropped = 0;
+        let mut kept_last = -1;
+        let mut kept = 0;
+        let mut first = None;
+        for frame in 3000..3600 {
+            let source_ms = (frame * 1000 + 30) / 60;
+            if source_ms < clip_ms {
+                continue;
+            }
+            let output_ticks = (layout_ms + source_ms - clip_ms) as f64 * 60.0 / 1000.0;
+            let raw = output_ticks.round() as i64;
+            if raw > dropped_last {
+                dropped_last = raw;
+                dropped += 1;
+            }
+            let pts = monotonic_output_pts(raw, kept_last);
+            assert!(pts > kept_last);
+            kept_last = pts;
+            first.get_or_insert(pts);
+            kept += 1;
+        }
+        assert_eq!(kept, 600);
+        assert!(dropped < 600, "the old path must reproduce the frame loss");
+        assert!(kept_last - first.unwrap() >= 599);
+    }
+
+    #[test]
     fn timeline_selection_hard_cuts_disjoint_ranges() {
         let clips = vec![
             FinalizeClip {
@@ -1013,6 +1062,38 @@ mod tests {
         assert_eq!(layout[0].fade_out_seconds, 0.0);
         assert_eq!(layout[1].fade_in_seconds, 0.0);
         assert_eq!(layout[1].output_start_seconds, 1.0);
+    }
+
+    #[test]
+    fn capture_time_freeze_markers_replace_the_whole_file_scan() {
+        // Absent markers keep the legacy scan for recordings made before capture
+        // observed them; an explicitly empty list means "nothing was frozen".
+        let legacy: FinalizePlan = serde_json::from_str("{}").unwrap();
+        assert!(legacy.freeze_markers.is_none());
+        let none: FinalizePlan = serde_json::from_str(r#"{"freeze_markers":[]}"#).unwrap();
+        assert_eq!(none.freeze_markers.as_deref(), Some(&[][..]));
+        let marked: FinalizePlan = serde_json::from_str(
+            r#"{"freeze_markers":[{"start_seconds":1.5,"end_seconds":2.25},
+                {"start_seconds":4,"end_seconds":4.5}]}"#,
+        )
+        .unwrap();
+        let markers = marked.freeze_markers.unwrap();
+        assert_eq!(markers.len(), 2);
+        assert!((markers[1].start_seconds - 4.0).abs() < 1e-9);
+        // The planner uses those windows instead of scanning, and the split still
+        // keeps the music cursor continuous inside the clip.
+        let clips = vec![FinalizeClip {
+            source: "room.mkv".to_owned(),
+            start_seconds: 0.0,
+            duration_seconds: 5.0,
+            music_event: String::new(),
+            music_timeline_milliseconds: 0,
+            seamless_from_previous: false,
+            bgm_follows_video: false,
+        }];
+        let edited = remove_freeze_segments(&clips, &markers);
+        assert_eq!(edited.len(), 3);
+        assert!((edited[1].music_timeline_milliseconds as f64 - 1_500.0).abs() < 1e-6);
     }
 
     #[test]
@@ -1141,35 +1222,40 @@ mod tests {
         write_continuous_source(&source);
         write_continuous_audio(&source);
         let output = directory.path().join("joined.mp4");
-        finalize(&FinalizePlan {
-            clips: vec![
-                FinalizeClip {
-                    source: source.to_string_lossy().into_owned(),
-                    start_seconds: 0.25,
-                    duration_seconds: 0.5,
-                    music_event: String::new(),
-                    music_timeline_milliseconds: 0,
-                    seamless_from_previous: false,
-                    bgm_follows_video: false,
-                },
-                FinalizeClip {
-                    source: source.to_string_lossy().into_owned(),
-                    start_seconds: 1.5,
-                    duration_seconds: 0.5,
-                    music_event: String::new(),
-                    music_timeline_milliseconds: 0,
-                    seamless_from_previous: false,
-                    bgm_follows_video: false,
-                },
-            ],
-            output_path: output.to_string_lossy().into_owned(),
-            encoder: "libopenh264".to_owned(),
-            // The discontinuous replay must fall back to the existing exact edit.
-            prefer_video_copy: true,
-            bitrate_kbps: 1_000,
-            fps: 30,
-            ..FinalizePlan::default()
-        })
+        finalize_with_progress(
+            &FinalizePlan {
+                clips: vec![
+                    FinalizeClip {
+                        source: source.to_string_lossy().into_owned(),
+                        start_seconds: 0.25,
+                        duration_seconds: 0.5,
+                        music_event: String::new(),
+                        music_timeline_milliseconds: 0,
+                        seamless_from_previous: false,
+                        bgm_follows_video: false,
+                    },
+                    FinalizeClip {
+                        source: source.to_string_lossy().into_owned(),
+                        start_seconds: 1.5,
+                        duration_seconds: 0.5,
+                        music_event: String::new(),
+                        music_timeline_milliseconds: 0,
+                        seamless_from_previous: false,
+                        bgm_follows_video: false,
+                    },
+                ],
+                output_path: output.to_string_lossy().into_owned(),
+                encoder: "libopenh264".to_owned(),
+                // The discontinuous replay must fall back to the existing exact edit.
+                prefer_video_copy: true,
+                bitrate_kbps: 1_000,
+                fps: 30,
+                ..FinalizePlan::default()
+            },
+            |_| {},
+            None,
+            std::ptr::null_mut(),
+        )
         .unwrap();
         assert!(fs::metadata(&output).unwrap().len() > 1_000);
         let mut joined = format::input(&output).unwrap();
@@ -1275,13 +1361,18 @@ mod tests {
             .map(|(_, bytes)| bytes)
             .collect();
         let output = directory.path().join("with-audio.mp4");
-        finalize(&FinalizePlan {
-            clips: clips.clone(),
-            output_path: output.to_string_lossy().into_owned(),
-            prefer_video_copy: true,
-            fps: 30,
-            ..FinalizePlan::default()
-        })
+        finalize_with_progress(
+            &FinalizePlan {
+                clips: clips.clone(),
+                output_path: output.to_string_lossy().into_owned(),
+                prefer_video_copy: true,
+                fps: 30,
+                ..FinalizePlan::default()
+            },
+            |_| {},
+            None,
+            std::ptr::null_mut(),
+        )
         .unwrap();
         let actual: Vec<_> = encoded_samples(&output)
             .into_iter()

@@ -8,7 +8,10 @@ public sealed record RecordingClip(
     int MusicTimelineMilliseconds,
     bool SeamlessFromPrevious = false,
     bool BgmFollowsVideo = false,
-    string RoomName = ""
+    string RoomName = "",
+    /// <summary>Rhythm rooms always keep the captured video/music phase, including
+    /// frozen spans, so the exporter must never cut them.</summary>
+    bool RhythmSensitive = false
 ) {
     public RecordingClip RetainTail(double durationSeconds) {
         double duration = Math.Clamp(durationSeconds, 0, DurationSeconds);

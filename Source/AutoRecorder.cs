@@ -27,11 +27,11 @@ public static class AutoRecorder {
     private static bool branchSeamlessFromPrevious;
     private static bool deathReplayBranchSeamlessFromPrevious;
     private static string? recordingRoomName;
-    private static bool recordingRoomBgmFollowsVideo;
+    private static bool recordingRoomRhythmSensitive;
     private static string branchRoomName = "";
     private static string deathReplayBranchRoomName = "";
-    private static bool branchBgmFollowsVideo;
-    private static bool deathReplayBranchBgmFollowsVideo;
+    private static bool branchRhythmSensitive;
+    private static bool deathReplayBranchRhythmSensitive;
     private static double? pauseResumeAfterMediaSeconds;
     private static double? deathReplayPauseResumeAfterMediaSeconds;
     private static string runKey = "";
@@ -84,6 +84,19 @@ public static class AutoRecorder {
         Math.Clamp(MicroblocksQolUtilsModule.Settings.DeathReplayBufferSeconds, 10, 60)
     );
     public static string CurrentPath => current?.Path ?? "";
+
+    /// <summary>Room, music policy and current wait state of the recording being captured.
+    /// Called from the capture callback thread as a best-effort snapshot: room flags are
+    /// read atomically; scene checks may lag the callback by a frame.</summary>
+    internal static void DescribeCaptureContext(out string room, out bool rhythmSensitive, out string reason) {
+        room = Volatile.Read(ref recordingRoomName) ?? "";
+        rhythmSensitive = Volatile.Read(ref recordingRoomRhythmSensitive);
+        reason = Volatile.Read(ref manualSlSuspended) ? "sl-load"
+            : saveSuspendedFull is not null || RecordingSavePause.Active ? "save"
+            : Engine.Scene is LevelLoader ? "loading"
+            : Engine.Scene is Level level && level.Transitioning ? "transition"
+            : "stall";
+    }
     public static string LastOutput => lastOutput;
     public static string LastCleanupStatus => lastCleanupStatus;
     public static int PendingDeathReplayCount => PendingDeathReplays.Count;
@@ -571,7 +584,7 @@ public static class AutoRecorder {
         branchMusicStart = MusicPosition.Read();
         branchSeamlessFromPrevious = seamlessFromPrevious;
         branchRoomName = recordingRoomName ?? "";
-        branchBgmFollowsVideo = recordingRoomBgmFollowsVideo;
+        branchRhythmSensitive = recordingRoomRhythmSensitive;
         branchActive = true;
         waitingForStablePlayer = false;
         resumeFromSavedState = false;
@@ -591,7 +604,7 @@ public static class AutoRecorder {
         deathReplayMusicStart = MusicPosition.Read();
         deathReplayBranchSeamlessFromPrevious = seamlessFromPrevious;
         deathReplayBranchRoomName = recordingRoomName ?? "";
-        deathReplayBranchBgmFollowsVideo = recordingRoomBgmFollowsVideo;
+        deathReplayBranchRhythmSensitive = recordingRoomRhythmSensitive;
         deathReplayBranchActive = true;
         deathReplayWaitingForStablePlayer = false;
     }
@@ -866,8 +879,9 @@ public static class AutoRecorder {
             branchMusicStart.Event,
             branchMusicStart.TimelineMilliseconds,
             branchSeamlessFromPrevious,
-            branchBgmFollowsVideo,
-            branchRoomName
+            BgmFollowsVideo: branchRhythmSensitive,
+            RoomName: branchRoomName,
+            RhythmSensitive: branchRhythmSensitive
         );
     }
 
@@ -883,8 +897,9 @@ public static class AutoRecorder {
             deathReplayMusicStart.Event,
             deathReplayMusicStart.TimelineMilliseconds,
             deathReplayBranchSeamlessFromPrevious,
-            deathReplayBranchBgmFollowsVideo,
-            deathReplayBranchRoomName
+            BgmFollowsVideo: deathReplayBranchRhythmSensitive,
+            RoomName: deathReplayBranchRoomName,
+            RhythmSensitive: deathReplayBranchRhythmSensitive
         );
     }
 
@@ -955,7 +970,9 @@ public static class AutoRecorder {
 
     private static void ObserveRoom(Level level) {
         string room = level.Session.Level;
-        if (recordingRoomName == room) return;
+        // A session flag can change inside the same room, so only skip when nothing did.
+        bool rhythmSensitive = RhythmMapDetector.IsRhythmSensitive(level, room);
+        if (recordingRoomName == room && recordingRoomRhythmSensitive == rhythmSensitive) return;
         // Close with the OLD room's metadata before selecting the new policy. This also
         // handles teleports and restored saves, not just normal TransitionTo calls.
         NativeRoomRecording? full = current;
@@ -967,22 +984,23 @@ public static class AutoRecorder {
             DeathReplayPrefix.Add(deathClip);
 
         recordingRoomName = room;
-        recordingRoomBgmFollowsVideo = RhythmMapDetector.IsRhythmSensitive(level.Session.MapData, room);
+        // A rhythm room is the only room whose music must keep the captured phase.
+        recordingRoomRhythmSensitive = rhythmSensitive;
         if (branchActive) {
             branchStartSeconds = fullTime;
             branchMusicStart = MusicPosition.Read();
             branchSeamlessFromPrevious = true;
             branchRoomName = room;
-            branchBgmFollowsVideo = recordingRoomBgmFollowsVideo;
+            branchRhythmSensitive = recordingRoomRhythmSensitive;
         }
         if (deathReplayBranchActive) {
             deathReplayBranchStartSeconds = deathTime;
             deathReplayMusicStart = MusicPosition.Read();
             deathReplayBranchSeamlessFromPrevious = true;
             deathReplayBranchRoomName = room;
-            deathReplayBranchBgmFollowsVideo = recordingRoomBgmFollowsVideo;
+            deathReplayBranchRhythmSensitive = recordingRoomRhythmSensitive;
         }
-        if (reconstructBgm && recordingRoomBgmFollowsVideo)
+        if (reconstructBgm && recordingRoomRhythmSensitive)
             Logger.Log(LogLevel.Info, "MicroblocksQolUtils/Recorder",
                 $"Rhythm-sensitive room '{room}': only this room's clips keep captured music synchronized with video.");
     }
@@ -1056,7 +1074,8 @@ public static class AutoRecorder {
         IReadOnlyList<RecordingFinalizationJob> jobs
     ) {
         string[] temporaryFiles = [recording.Path, recording.Path + ".sfxchunks", recording.BgmPath,
-            recording.MusicEventsPath, recording.SfxEventsPath, recording.CaptureReportPath];
+            recording.MusicEventsPath, recording.SfxEventsPath, recording.CaptureReportPath,
+            recording.FreezeMarkersPath];
         if (jobs.Count == 0) {
             _ = stop.ContinueWith(_ => DeleteTemporaryFiles(temporaryFiles), TaskScheduler.Default);
             return;
@@ -1178,8 +1197,21 @@ public static class AutoRecorder {
         }
     }
 
+    /// <summary>Keeps captured sources after export when MQOL_KEEP_SOURCES is set.</summary>
+    internal static bool PreserveSources =>
+        Environment.GetEnvironmentVariable("MQOL_KEEP_SOURCES") is { Length: > 0 } value
+        && value != "0";
+
     private static void DeleteTemporaryFiles(IEnumerable<string> files) {
-        foreach (string file in files) {
+        string[] list = files as string[] ?? files.ToArray();
+        if (PreserveSources) {
+            string[] kept = list.Where(File.Exists).ToArray();
+            if (kept.Length > 0)
+                Logger.Log(LogLevel.Info, "MicroblocksQolUtils/Recorder",
+                    $"MQOL_KEEP_SOURCES: kept {kept.Length} source file(s) under {Path.GetDirectoryName(kept[0])}");
+            return;
+        }
+        foreach (string file in list) {
             try { File.Delete(file); } catch { }
         }
     }

@@ -151,7 +151,10 @@ internal static class AudioEventCapture {
     internal static void Unload() {
         foreach (var hook in Hooks) hook.Dispose();
         Hooks.Clear();
-        lock (Gate) Instances.Clear();
+        lock (Gate) {
+            Instances.Clear();
+            ActiveStarts.Clear();
+        }
     }
     private static void Record(FMOD.Studio.EventInstance instance, string operation, string? parameter, float? value,
         float[]? attributes = null) {
@@ -164,15 +167,39 @@ internal static class AudioEventCapture {
                 // Music remains on its existing PCM/event path. SFX journaling must
                 // not duplicate the adaptive music graph or its long-lived instances.
                 if (!path.StartsWith("event:/music/", StringComparison.OrdinalIgnoreCase)
-                    && !path.StartsWith("snapshot:/", StringComparison.OrdinalIgnoreCase))
-                    AudioEventJournal.Publish(new(SdlFrameSource.ClockNanos(), id,
-                        path, operation, parameter, value, State: operation == "start" ? ReadState(instance) : null,
-                        Attributes: attributes));
+                    && !path.StartsWith("snapshot:/", StringComparison.OrdinalIgnoreCase)) {
+                    var command = new AudioCommand(SdlFrameSource.ClockNanos(), id, path, operation, parameter, value,
+                        State: operation == "start" ? ReadState(instance) : null, Attributes: attributes);
+                    AudioEventJournal.Publish(command);
+                    TrackActive(id, instance, operation);
+                }
                 // release invalidates the native handle asynchronously. Keep the
                 // identity until the next create/start so one-shot tails remain
                 // replayable after Celeste releases its managed wrapper.
             }
         } catch (Exception e) { Failure ??= e.Message; }
+    }
+    // Live loops started before the recording; SeedActive replays them from 0.
+    private static readonly Dictionary<ulong, FMOD.Studio.EventInstance> ActiveStarts = [];
+    private static void TrackActive(ulong id, FMOD.Studio.EventInstance instance, string operation) {
+        if (operation == "start") {
+            ActiveStarts[id] = instance;
+            return;
+        }
+        if (operation.StartsWith("stop", StringComparison.Ordinal) || operation == "release")
+            ActiveStarts.Remove(id);
+    }
+    internal static void SeedActive(AudioEventJournal journal) {
+        lock (Gate) {
+            foreach (var (id, instance) in ActiveStarts.OrderBy(pair => pair.Key)) {
+                if (!instance.isValid()) continue;
+                if (instance.getPlaybackState(out var state) != FMOD.RESULT.OK) continue;
+                if (state is FMOD.Studio.PLAYBACK_STATE.STOPPED or FMOD.Studio.PLAYBACK_STATE.STOPPING) continue;
+                // Seeded loops were already playing before the origin, so they belong at 0.
+                journal.Accept(new AudioCommand(0, id, Audio.GetEventName(instance) ?? "", "start",
+                    State: ReadState(instance) with { TimelineMilliseconds = 0 }));
+            }
+        }
     }
     private static AudioInstanceState ReadState(FMOD.Studio.EventInstance instance) {
         Dictionary<string, float> parameters = new(StringComparer.Ordinal);

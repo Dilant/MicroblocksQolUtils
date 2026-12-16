@@ -91,7 +91,11 @@ namespace Celeste.Mod.MicroblocksQolUtils {
     public static class RecordingTransitionAutoSave { public static string? CurrentVersionId => null; public static void Queue(Level l,string room){} public static void Cancel(){} public static void Reset(){} public static void AfterEngineUpdate(){} }
     public static class SpeedrunToolBridge { public static void Load(){} public static void Unload(){} }
     public static class SpeedrunToolAutoSave { public static bool ManualOperationActive; }
-    public static class RhythmMapDetector { public static bool IsRhythmSensitive(object map, string room) => false; }
+    public static class RhythmMapDetector {
+        public static bool IsRhythmSensitive(object map, string room) => false;
+        public static bool IsRhythmSensitive(Level level, string room) => false;
+    }
+    public class LevelLoader : Scene { }
     public enum MiniMapCollectibleKind { GoldenBerry }
     public class MiniMapCollectible { public MiniMapCollectibleKind Kind; public string Room=""; public bool IsCollected(Celeste.Session s)=>false; }
     public static class MapCollectibleCache { public static List<MiniMapCollectible> Get(Celeste.MapData map)=>[]; }
@@ -101,7 +105,7 @@ namespace Celeste.Mod.MicroblocksQolUtils {
     public class NativeRoomRecording {
         public static List<NativeRoomRecording> Started=[];
         public static bool FailNextStart;
-        public string Path=""; public string AudioPath=>Path+".audio"; public string BgmPath=>Path+".bgm"; public string MusicEventsPath=>Path+".music"; public string SfxEventsPath=>Path+".sfxevents"; public string CaptureReportPath=>Path+".capture.json"; public string RecoveryManifestPath=>Path+".recovery.json";
+        public string Path=""; public string AudioPath=>Path+".audio"; public string BgmPath=>Path+".bgm"; public string MusicEventsPath=>Path+".music"; public string SfxEventsPath=>Path+".sfxevents"; public string CaptureReportPath=>Path+".capture.json"; public string FreezeMarkersPath=>Path+".freeze.jsonl"; public string RecoveryManifestPath=>Path+".recovery.json";
         public void CheckpointRecovery() { }
         public double MediaTimeSeconds; public bool HasAudioTap=>true;
         public double TimelineTimeSeconds => MediaTimeSeconds;
@@ -127,5 +131,17 @@ namespace Celeste.Mod.MicroblocksQolUtils {
         public static Task<bool> FinishAsync(IReadOnlyList<RecordingClip> clips,string output,string description,bool bgm,bool freeze,Action<double> progress,bool preferVideoCopy=false) {
               Jobs.Add(new(clips,output,description,preferVideoCopy)); progress(1); return Task.FromResult(true);
         }
+    }
+
+    // Minimal audio-planning surface: the real journal and FMOD renderer are not part
+    // of this orchestration test, only the commands MusicEventReplayRenderer plans.
+    internal sealed record AudioInstanceState(Dictionary<string, float> Parameters, float Volume,
+        float Pitch, bool Paused, int TimelineMilliseconds, float[]? Attributes);
+    internal sealed record AudioCommand(ulong TimestampNanos, ulong InstanceId, string EventPath,
+        string Operation, string? Parameter = null, float? Value = null,
+        string? Bus = null, AudioInstanceState? State = null, float[]? Attributes = null);
+    internal static class AudioEventReplayRenderer {
+        public static bool RenderCommandsToSidecar(IReadOnlyList<AudioCommand> commands,
+            string sidecarPath, double durationSeconds) => commands.Count > 0;
     }
 }

@@ -24,6 +24,13 @@ public enum RecordingPolicy {
     GoldenRunsOnly
 }
 
+/// <summary>
+/// How the exported BGM relates to the video edit. Member names are serialized in
+/// existing settings files, so they keep their historical spelling:
+/// <c>CaptureGameMix</c> = what the player heard (every room follows the source phase),
+/// <c>SfxOnlyWithPostMix</c> = reconstruct from FMOD events and splice seamlessly,
+/// with rhythm rooms still following the source phase.
+/// </summary>
 public enum BgmRecordingMode {
     CaptureGameMix,
     SfxOnlyWithPostMix
@@ -315,8 +322,10 @@ public sealed class QolSettings : EverestModuleSettings {
     [SettingRange(0, 500)]
     public int AutoRecordingRetentionCount { get; set; } = 100;
 
-    [DefaultValue(BgmRecordingMode.SfxOnlyWithPostMix)]
-    public BgmRecordingMode BgmMode { get; set; } = BgmRecordingMode.SfxOnlyWithPostMix;
+    // Default: keep what the player heard. Reconstruction only runs when the user asks
+    // for a seamless splice, because that mode deliberately drops the source phase.
+    [DefaultValue(BgmRecordingMode.CaptureGameMix)]
+    public BgmRecordingMode BgmMode { get; set; } = BgmRecordingMode.CaptureGameMix;
 
     [DefaultValue(false)]
     public bool RecordingRemoveFreezeFrames { get; set; }

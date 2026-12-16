@@ -90,6 +90,35 @@ worker 完成 owned copy 后才归还 slot。普通读写竞争不再丢音频�
 最终化时加载 Celeste 安装目录的 FMOD banks，在独立的同步 NRT Studio system 中重放 SFX 和 music 事件；
 SFX 按源视频片段裁切，music 按输出时间线连续重放，再交给 AAC 混音。临时的 `.sfxchunks` 和 `.bgmchunks` 只在最终化期间存在。
 
+流式（streamed）音乐在 FMOD 的墙钟线程上预读/解码，而 NRT 渲染按块连续推进、快于墙钟。实测
+（本机 macOS，`04_cliffside` 300 s、`lvl3/explore` 40 s）远快于实时渲染时仅有的两个丢音点是**循环回卷**
+和**流式 seek**：FMOD 在循环点前预建下一轮通道、在回卷处交叉过渡，两步都需要墙钟时间；赶不上时该块已被
+当静音混出，而且此时 `getOpenState` 的 `starving` 仍为 false —— 所以它不能当欠载计数器，日志里
+`starving 0` 也可能有听得到的空段。
+
+因此渲染不再整段锁成 1x，而是在循环/seek 边界以及周期性暂停虚拟时间线（`PauseForStreamData`：只
+sleep 墙钟、不调用 `studio.update()`，否则会在混音暂停时消耗流缓冲，其余时间全速）：
+- `NeedsLoopPrime`：流式 voice 的 event 时间线接近事件长度（`getLength`）、接近从首次回卷学到的真实
+  loop 终点（事件可能在 `getLength` 之前回卷），或某个 channel 的位置接近其 sound 的循环区间末端
+  （`getLoopPoints`，提前 50 ms）→ 先让流线程补数据再混下一块；
+- `watch.Seeks` 增加（流式 `setTimelinePosition` 之后）→ 同样暂停 5 ms；
+- 没有 loop 点的长流也会耗尽缓冲区，因此只要有流式 voice 在播放，每 1 s 虚拟时间暂停（music 10 ms、
+  SFX 150 ms）兜底；SFX 新流启动后先按 1x 实时跑 1 s，让开头的淡入按原速播放并填充缓冲。
+- **新流启动**：刚 `start()` 的流会先报一次 Ready（`getOpenState` 短暂 PLAYING）再落回 SETPOSITION
+  继续打开；若 prime 轮停在那次 Ready 上，该 voice 会被标成已 prime 而没人再等它，于是开头整段被混成
+  静音（实测 waterfall 在 music 路径上 1.003 s，正好到第一次周期暂停为止；SFX 路径因慢启动不出现）。
+  现在 `ObserveStreams` 看到「已 prime 的流读到 Unready」就把该 voice 重新交给 prime（`Primed = false`、
+  `watch.Scan = true`），下一块前 `PrimeStreams` 会再等到它真的就绪。
+实测：事件级循环与 sound 级循环两种事件 40–300 s 的输出与 1x 逐样点一致；seek 后不再有静音段；
+流启动后约 10 ms 即出声，不再出现 1 s 静音。
+
+`Offline … render` 日志报告：`starving N block(s) (M already primed)`（`getOpenState` 的 starving 观察，
+对循环/seek 欠载是盲的）、`stream seek(s)`、`unobservable stream(s)`（始终没有暴露 mixer channel、因而
+无法 prime 的事件，只等 500 ms 就不再让它占用 prime 预算）、`loop prime(s)` / `seek prime(s)` /
+`periodic prime(s)`（上面三项暂停的次数）、`stream buffer <RESULT>`（`setStreamBufferSize` 是否被接受）。初始与 seek 的 prime 仍走
+`PrimeStreams`（只在"新 stream / 流式 seek / 上次观测到 starving"后重新走 mixer 图），其余块跳过整轮
+prime（一次 update + sleep）。
+
 音乐观察器只有一份，不覆盖 FMOD 已有的 event callback。主/alt 切换在 Celeste 音乐命令边界观察；
 现有音乐实例的 start/stop/seek/pause/setParameterValue 另外 hook FMOD managed wrapper。
 按帧状态观察补充自然结束、循环、参数/播放位置变化。重复设置相同参数不切断音乐段。
@@ -107,10 +136,15 @@ SFX 按源视频片段裁切，music 按输出时间线连续重放，再交给 
 3. 普通房间中，同一音乐段跨视频剪切点时，BGM 读取游标按输出时长连续前进，不跳到下个画面的源时间。
 4. 保留画面内的切歌、停止、参数变化会单独切分音乐时间线，不必强迫视频生成新的片段。
 5. 跨过被删区间内的重启/切歌等变化时，使用新的音乐段，不误接旧实例。
-6. 节奏敏感性只检查当前 `Session.Level` 对应 room 的 entities/triggers；磁带房不会禁用整章的重构。
+6. 节奏敏感性按当前 `Session.Level` 对应 room 判定：entities/triggers 名命中标记、房内有显式的
+   `mqol/rhythm` 标记，或关卡置了 `mqol_rhythm` flag 任一成立即为敏感；磁带房不会禁用整章的重构。
+   只靠名字匹配会漏掉自制节奏系统（实体名按地图起），所以显式标记与 flag 是主要入口。
    切换房间时，两条录制分支均按各自 media clock 无淡化切分，片段保存 `RoomName`、`BgmFollowsVideo`。
    死亡回放裁尾、复活锚点、SpeedrunTool 快照及去冻结帧切分均保留此标记。
 7. 敏感房间片段的 BGM 读取真实源时间，保留音乐/画面节奏；普通房间恢复后从前段结束处连续读起。
+   普通房间跨剪切点时，被删区间内的参数变化不会重放，clip 起点的参数值与上一段结尾的差值
+   在 0.12 s 内线性补齐（`MusicEventReplayRenderer.SeamRampSeconds`），避免进度/渐隐层在接缝处跳变；
+   敏感房间与「保留游戏现场」模式不插值，直接取源值。
    进入敏感房间（或房内剪切）可能需要重新对齐音乐，这是该房间的同步例外，而不是整章都跟着剪。
    静态外部音乐映射不替换敏感片段的现场 FMOD 音乐。ABI 7 防止旧 DLL 静默忽略片段策略。
 
@@ -118,6 +152,17 @@ SFX 按源视频片段裁切，music 按输出时间线连续重放，再交给 
 静态外部 BGM 映射是可选替换功能，不能等价重放 FMOD 动态参数、alt 叠加及 DSP 效果；
 需要保留游戏实际动态音乐时使用采集到的 BGM，不配置静态替换映射。
 剪辑不能凭空生成未采到的音乐，PCM 丢块仍按时间戳表现为缺口。
+
+## 冻结帧：采集期标记，不再全片回扫
+
+- 冻结只由「两张实际呈现帧之间的间隔」定义。录制期间每张被接收的源帧都会经过
+  `RecordingFreezeMarkers.Observe`，超过 `1.5 / 目标帧率` 的间隔记录一段
+  `{起始秒, 结束秒, 房间, 原因, 是否节奏面}`（`run.mkv.freeze.jsonl`）。
+- 导出时把这些窗口交给 native（`freeze_markers`）。`Some` 即权威：空列表表示这段录像没有冻结，
+  `null` 才回退到旧的全片解码扫描，兼容标记出现之前录的素材。
+- 节奏面标记的窗口在交给 native 前就被丢弃（`RecordingFreezeMarkers.ForExport`），
+  跨越节奏面边界的窗口按普通房间一侧裁剪。旧扫描做不到这一点——它不知道房间。
+- 另一个收益：导出不再为了找冻结帧把整条源片解码一遍，长录像的导出起点因此明显提前。
 
 ## 录制启动、帧率与过载（ABI 11）
 

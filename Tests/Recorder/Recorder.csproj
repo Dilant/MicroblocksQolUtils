@@ -8,5 +8,8 @@
     <Compile Include="../../Source/RecordingTimeline.cs" Link="RecordingTimeline.cs" />
     <Compile Include="../../Source/RecordingLibrary.cs" Link="RecordingLibrary.cs" />
     <Compile Include="../../Source/RecordingRecovery.cs" Link="RecordingRecovery.cs" />
+    <Compile Include="../../Source/RecordingFreezeMarkers.cs" Link="RecordingFreezeMarkers.cs" />
+    <Compile Include="../../Source/MusicEventReplayRenderer.cs" Link="MusicEventReplayRenderer.cs" />
+    <Compile Include="../../Source/MusicTrackIds.cs" Link="MusicTrackIds.cs" />
   </ItemGroup>
 </Project>

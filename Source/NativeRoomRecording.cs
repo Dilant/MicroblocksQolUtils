@@ -11,12 +11,14 @@ internal sealed class NativeRoomRecording {
     private Task checkpoint = Task.CompletedTask;
     private readonly long initialSourcePoolDrops = CaptureSource.DroppedFrames;
     private readonly long initialSourceAudioDrops = CaptureSource.DroppedAudioChunks;
+    private readonly RecordingFreezeMarkers freezeMarkers;
 
     public string Path { get; }
     public string BgmPath => Path + ".bgmchunks";
     public string MusicEventsPath => Path + ".music.jsonl";
     public string SfxEventsPath => Path + ".sfxevents";
     public string CaptureReportPath => Path + ".capture.json";
+    public string FreezeMarkersPath => RecordingFreezeMarkers.PathFor(Path);
     public bool HasAudioTap => capture.HasAudioTap;
 
     public CaptureStatistics Statistics {
@@ -31,10 +33,12 @@ internal sealed class NativeRoomRecording {
         }
     }
 
-    private NativeRoomRecording(NativeCaptureSession capture, string path) {
+    private NativeRoomRecording(NativeCaptureSession capture, string path,
+        RecordingFreezeMarkers freezeMarkers) {
         this.capture = capture;
         Path = path;
         targetFrameRate = MicroblocksQolUtilsModule.Settings.RecordingFrameRate;
+        this.freezeMarkers = freezeMarkers;
         RecordingRecovery.Register(path);
     }
 
@@ -47,6 +51,18 @@ internal sealed class NativeRoomRecording {
                 Logger.Log(LogLevel.Warn, "MicroblocksQolUtils/Recorder", $"Cannot read native media clock: {exception.Message}");
             }
             return lastMediaTime;
+        }
+    }
+
+    private static (string Room, bool RhythmSensitive, string Reason) Describe() {
+        try {
+            AutoRecorder.DescribeCaptureContext(out string room, out bool rhythmSensitive, out string reason);
+            return (room, rhythmSensitive, reason);
+        } catch (Exception exception) {
+            // This runs inside the capture callback: a diagnostics failure must never
+            // cost a recorded frame.
+            Logger.LogDetailed(exception, "MicroblocksQolUtils/Recorder/FreezeMarkers");
+            return ("", false, "stall");
         }
     }
 
@@ -77,13 +93,19 @@ internal sealed class NativeRoomRecording {
     public static NativeRoomRecording? Start(string output) {
         QolSettings settings = MicroblocksQolUtilsModule.Settings;
         try {
+            int fps = settings.RecordingFrameRate;
+            RecordingFreezeMarkers freezeMarkers = new(fps);
+            // Observe every accepted source frame before the subscription starts: a gap
+            // between two of them is the only thing that makes the recording frozen.
             NativeCaptureSession capture = NativeCaptureBridge.StartRecording(
-                settings.RecordingFrameRate,
+                fps,
                 output,
                 settings.RecordingEncoder,
-                settings.RecordingBitrateKbps
+                settings.RecordingBitrateKbps,
+                frameObserved: (session, timestamp) =>
+                    freezeMarkers.Observe(timestamp, session.TimeAt(timestamp) ?? 0d, Describe)
             );
-            return new NativeRoomRecording(capture, output);
+            return new NativeRoomRecording(capture, output, freezeMarkers);
         } catch (Exception exception) {
             Logger.Log(LogLevel.Error, "MicroblocksQolUtils/Recorder", $"Cannot start native recording: {exception.Message}");
             return null;
@@ -116,6 +138,7 @@ internal sealed class NativeRoomRecording {
                     + $"submitted={report.SubmittedFps:F2}fps, encoder-input={report.EncoderInputFps:F2}fps; "
                     + $"nativeDrops={report.Statistics.FramesDropped}, callbackDrops={report.Delivery.DroppedFrames}, "
                     + $"sourcePoolDrops={report.SourcePoolDrops}. File: {Path}");
+                freezeMarkers.Write(Path);
                 try {
                     File.WriteAllText(CaptureReportPath, JsonSerializer.Serialize(report,
                         new JsonSerializerOptions { WriteIndented = true }));

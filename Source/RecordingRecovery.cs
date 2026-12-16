@@ -54,8 +54,13 @@ internal static class RecordingRecovery {
                     if (await NativeRecordingFinalizer.FinishAsync([clip], output, "恢复录像", false, false,
                         _ => { }, preferVideoCopy: true).ConfigureAwait(false)) {
                         saved++;
-                        foreach (string file in SourceFiles(clip.Source)) {
-                            try { File.Delete(file); } catch { }
+                        if (AutoRecorder.PreserveSources) {
+                            Logger.Log(LogLevel.Info, "MicroblocksQolUtils/Recorder/Recover",
+                                $"MQOL_KEEP_SOURCES: kept recovered source {clip.Source}");
+                        } else {
+                            foreach (string file in SourceFiles(clip.Source)) {
+                                try { File.Delete(file); } catch { }
+                            }
                         }
                     } else failed++;
                 }
@@ -69,6 +74,6 @@ internal static class RecordingRecovery {
 
     internal static string[] SourceFiles(string source) => [source, source + ".sfxchunks", source + ".bgmchunks",
         source + ".sfxevents", source + ".music.jsonl", source + ".capture.json",
-        ManifestPath(source), ManifestPath(source) + ".new"];
+        source + RecordingFreezeMarkers.Extension, ManifestPath(source), ManifestPath(source) + ".new"];
     private sealed record CheckpointData(int Version, double Seconds);
 }
