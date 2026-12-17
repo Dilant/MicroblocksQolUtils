@@ -172,6 +172,17 @@ foreach(var name in new[]{"first.mkv","second.mkv"}) {
     Check(!File.Exists(path+".bgmchunks"),"BGM PCM sidecar was persisted during capture");
     Check(!File.Exists(path+".sfxchunks"),"SFX PCM sidecar was persisted during capture");
 }
+Check(AudioEventPaths.IsMusicOrSnapshot("event:/new_content/music/lvl10/part03")
+    && !AudioEventPaths.IsMusicOrSnapshot("event:/char/madeline/jump"),
+    "new_content music path was not classified as music");
+string musicBusJournalPath = Path.Combine(output, "music-bus.sfxevents");
+using (var musicBusJournal = new AudioEventJournal(musicBusJournalPath)) {
+    musicBusJournal.Start(0);
+    musicBusJournal.Accept(new AudioCommand(0, 7, "event:/new_content/music/lvl10/part03", "start"));
+    musicBusJournal.Finish(true);
+}
+Check(File.ReadAllLines(musicBusJournalPath).Any(line => line.Contains("\"bus\":\"music\"")),
+    "new_content music event was classified as SFX");
 NativeCaptureBridge.FinalizeRecordingAsync([new RecordingClip(Path.Combine(output,"first.mkv"),0,1.5,"",0)],
     Path.Combine(output,"final.mp4"),encoder,1000,30,false,false,"").GetAwaiter().GetResult();
 Check(first.KeyframeAcceptedAt != 0, "resumed keyframe request was never accepted");

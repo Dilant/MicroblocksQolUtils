@@ -10,6 +10,12 @@ internal sealed record AudioCommand(ulong TimestampNanos, ulong InstanceId, stri
 internal sealed record AudioInstanceState(Dictionary<string, float> Parameters, float Volume,
     float Pitch, bool Paused, int TimelineMilliseconds, float[]? Attributes);
 
+internal static class AudioEventPaths {
+    internal static bool IsMusic(string path) => path.Contains("/music/", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsSnapshot(string path) => path.StartsWith("snapshot:/", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsMusicOrSnapshot(string path) => IsMusic(path) || IsSnapshot(path);
+}
+
 /// <summary>Per-recording asynchronous journal. Publishing never writes files or waits for disk.</summary>
 internal sealed class AudioEventJournal : IDisposable {
     private static readonly object Gate = new();
@@ -86,7 +92,7 @@ internal sealed class AudioEventJournal : IDisposable {
         Enqueue(new {
             type = "event", sequence = ++sequence, command.TimestampNanos,
             command.InstanceId, command.EventPath, command.Operation, command.Parameter, command.Value
-            , bus = command.Bus ?? (command.EventPath.StartsWith("event:/music/", StringComparison.Ordinal)
+            , bus = command.Bus ?? (AudioEventPaths.IsMusic(command.EventPath)
                 ? "music" : "sfx"), command.State, command.Attributes
         });
     }

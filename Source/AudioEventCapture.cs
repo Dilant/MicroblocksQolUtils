@@ -166,8 +166,7 @@ internal static class AudioEventCapture {
                 string path = Audio.GetEventName(instance) ?? "";
                 // Music remains on its existing PCM/event path. SFX journaling must
                 // not duplicate the adaptive music graph or its long-lived instances.
-                if (!path.StartsWith("event:/music/", StringComparison.OrdinalIgnoreCase)
-                    && !path.StartsWith("snapshot:/", StringComparison.OrdinalIgnoreCase)) {
+                if (!AudioEventPaths.IsMusicOrSnapshot(path)) {
                     var command = new AudioCommand(SdlFrameSource.ClockNanos(), id, path, operation, parameter, value,
                         State: operation == "start" ? ReadState(instance) : null, Attributes: attributes);
                     AudioEventJournal.Publish(command);

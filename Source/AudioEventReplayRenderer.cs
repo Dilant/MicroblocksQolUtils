@@ -643,7 +643,7 @@ internal static class AudioEventReplayRenderer {
             if (Unpack(command.Attributes) is { } listener) _ = studio.setListenerAttributes((int)command.Value.GetValueOrDefault(), listener);
             return;
         }
-        if (command.EventPath.StartsWith("event:/music/", StringComparison.OrdinalIgnoreCase)
+        if (AudioEventPaths.IsMusic(command.EventPath)
             && !string.Equals(command.Bus, "music", StringComparison.OrdinalIgnoreCase)) return;
         if (command.Operation == "start") {
             FMOD.Studio.EventInstance instance;
@@ -656,8 +656,7 @@ internal static class AudioEventReplayRenderer {
                         && Guid.TryParse(command.EventPath.AsSpan(7), out id))
                     ? studio.getEventByID(id, out description)
                     : studio.getEvent(command.EventPath, out description);
-                if (resolved != FMOD.RESULT.OK
-                    && command.EventPath.StartsWith("snapshot:/", StringComparison.OrdinalIgnoreCase)) {
+                if (resolved != FMOD.RESULT.OK && AudioEventPaths.IsSnapshot(command.EventPath)) {
                     // Missing snapshot state is optional; never fail the export over it.
                     Logger.Log(LogLevel.Warn, "MicroblocksQolUtils/Recorder/OfflineAudio",
                         $"Skipping unavailable snapshot {command.EventPath}");

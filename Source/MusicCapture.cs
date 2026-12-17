@@ -122,8 +122,8 @@ internal static class MusicCapture {
         int? position, bool? paused, string? parameter, float value) {
         if (!instance.isValid()) return;
         string path = Audio.GetEventName(instance) ?? "";
-        bool music = path.StartsWith("event:/music/", StringComparison.OrdinalIgnoreCase);
-        bool snapshot = path.StartsWith("snapshot:/", StringComparison.OrdinalIgnoreCase);
+        bool music = AudioEventPaths.IsMusic(path);
+        bool snapshot = AudioEventPaths.IsSnapshot(path);
         if (!music && !snapshot) return;
         // The singleton change is recorded by Observe after the call.
         if (music && singletonDepth > 0) return;

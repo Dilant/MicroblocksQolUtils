@@ -71,6 +71,9 @@ internal static class AudioReplayTests {
         Check(!AudioEventReplayRenderer.RenderCommandsToSidecar(
             [new(0, 1, "event:/missing/replay-regression", "start", Bus: "music")], sidecar, 1),
             "Missing music event was reported as success");
+        Check(AudioEventReplayRenderer.RenderCommandsToSidecar(
+            [new(0, 1, "event:/new_content/music/missing-dup-test", "start", Bus: "sfx")], sidecar, 0.1),
+            "SFX replay tried to play music from a legacy SFX journal");
         TestStreamPrime(studio, output);
         TestStreamSeams(studio, output);
         TestLongStream(studio, output);
