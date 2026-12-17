@@ -122,6 +122,16 @@ using(var invalid=new MusicJournal(Path.Combine(journalDirectory,"invalid.music.
     bool refused=false;try {invalid.Finish(false);}catch(InvalidDataException){refused=true;}
     Check(refused,"incomplete journal wasn't rejected");
 }
+string crashJournalPath=Path.Combine(journalDirectory,"crash.music.jsonl");
+using(var crashJournal=new MusicJournal(crashJournalPath)) {
+    crashJournal.Accept(Music(10));
+    crashJournal.Start(30);
+    crashJournal.Accept(Music(50,"seek"));
+    var crashLines=File.ReadAllLines(crashJournalPath);
+    Check(crashLines.Length==3 && crashLines[1].Contains("\"sequence\":10")
+        && crashLines[2].Contains("\"sequence\":50"),
+        "music journal buffered events were not flushed for crash recovery");
+}
 var fairEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var fairRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 List<string> order = [];
