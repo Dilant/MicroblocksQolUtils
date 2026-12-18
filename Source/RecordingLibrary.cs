@@ -219,6 +219,11 @@ internal static class RecordingLibrary {
                     if (File.Exists(source) && File.Exists(RecordingPending.ManifestPath(source))) {
                         RecordingPending.TryGet(root, source, out RecordingManifest? manifest);
                         if (manifest is not null) {
+                            if (manifest.Output.Length > 0
+                                && AutoRecorder.TryGetFinalizationProgress(
+                                    manifest.Output, out _, out _)) {
+                                continue;
+                            }
                             bool exportable = manifest.Clips is { Length: > 0 } || manifest.Seconds > 0;
                             completedStale = manifest.Output.Length > 0 && File.Exists(manifest.Output)
                                 && File.Exists(manifest.Output + ".timeline.json");
