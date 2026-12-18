@@ -134,9 +134,27 @@ See [capture architecture and testing](docs/capture-architecture.md).
 - Continuous capture keeps only successful segments. Deaths, room transitions,
   pauses, SpeedrunTool loads, and custom respawn-point changes affect the final
   edit list without putting failed gameplay into the final video.
+- Manual stop-and-save and a normal chapter completion export immediately. Every other
+  way of leaving a level (save & quit, the overworld, PICO8 in 3A, mod teleports, a crashed
+  level, closing the window) only finalizes the capture source (MKV trailer plus the SFX/music
+  journals) and leaves a pending-export manifest (`*.mkv.recovery.json`) under `.working/`.
+  The recording library lists those rows as pending and exports them on demand; a failed
+  export keeps its source for a retry. Un-exported sources are large, so they have their
+  own setting (**keep at most N un-exported recordings**, default 10, 0 = unlimited) that
+  counts manual and automatic pending sources together and removes the oldest ones; the
+  finished-video retention limits are independent. Death replays never enter this path:
+  they are still exported or discarded right away.
+- An interrupted recording or export is recoverable: the manifest is written on the first
+  frame and refreshes the recoverable position every second, the event journals flush every
+  250 ms, and journal reading tolerates truncation (a partial last line is dropped and a
+  missing end marker still replays), while an MKV without its trailer still decodes. Sealed
+  entries export the full timeline (the same MP4 an immediate export would produce);
+  crash-interrupted entries are listed as "crash recovery" and export the unedited range up
+  to the last checkpoint. At most about the last second before a crash is lost.
 - On area completion, the native finalizer reads only retained ranges and produces
   a gapless MP4. The in-game recording library shows finalization progress and
-  supports separate full/death views, opening, and deletion.
+  supports separate full/death views, opening, exporting pending rows, and deletion
+  (deleting a pending row removes its source and manifest too).
 - The default output root is
   %USERPROFILE%\Videos\Celeste\microblocks-qol-recordings. It can be changed in
   settings. Completed files are stored under full/<area> and deaths/<area>;

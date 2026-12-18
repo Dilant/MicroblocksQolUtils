@@ -94,12 +94,12 @@ internal static class AudioEventReplayRenderer {
     }
 
     internal static bool RenderToSidecar(string journalPath, string sidecarPath,
-        IReadOnlyList<RecordingClip> clips) {
+        IReadOnlyList<RecordingClip> clips, Action<double>? progress = null) {
         AudioEventSource source = AudioEventSource.Read(journalPath);
         IReadOnlyList<AudioCommand> planned = PlanSfxCommands(source, clips);
         ReportStartBreakdown(source.Commands, planned);
         return RenderToSidecar(new AudioEventSource(0, planned),
-            sidecarPath, clips.Sum(c => c.DurationSeconds), clips);
+            sidecarPath, clips.Sum(c => c.DurationSeconds), clips, progress: progress);
     }
 
     /// <summary>Per-event start counts decide whether a "silent event" report means the
@@ -132,11 +132,12 @@ internal static class AudioEventReplayRenderer {
     }
 
     internal static bool RenderCommandsToSidecar(IReadOnlyList<AudioCommand> commands,
-        string sidecarPath, double durationSeconds) =>
-        RenderToSidecar(new AudioEventSource(0, commands), sidecarPath, durationSeconds, null, 3);
+        string sidecarPath, double durationSeconds, Action<double>? progress = null) =>
+        RenderToSidecar(new AudioEventSource(0, commands), sidecarPath, durationSeconds, null, 3, progress);
 
     private static bool RenderToSidecar(AudioEventSource source, string sidecarPath,
-        double durationSeconds, IReadOnlyList<RecordingClip>? clips, ushort busId = 1) {
+        double durationSeconds, IReadOnlyList<RecordingClip>? clips, ushort busId = 1,
+        Action<double>? progress = null) {
         if (durationSeconds <= 0) return false;
         lock (RenderGate) {
             FMOD.Studio.System? studio = null;
@@ -179,6 +180,7 @@ internal static class AudioEventReplayRenderer {
                 double lastStreamPause = 0;
                 double slowStartAt = 0, slowStartUntil = 0, slowStartWall = 0;
                 var wall = System.Diagnostics.Stopwatch.StartNew();
+                double reportedProgress = -1d;
                 StreamWatch watch = new();
                 while (elapsed < end) {
                     while (index < commands.Count
@@ -246,6 +248,13 @@ internal static class AudioEventReplayRenderer {
                     }
                     ObserveStreams(instances, watch);
                     elapsed = Math.Max(elapsed + blockSeconds, capture.TimeSeconds);
+                    if (progress is not null) {
+                        double value = Math.Clamp(elapsed / end, 0d, 1d);
+                        if (value - reportedProgress >= 0.005d || value >= 1d) {
+                            reportedProgress = value;
+                            progress(value);
+                        }
+                    }
                     if (elapsed < slowStartUntil && HasPlayingStream(instances)) {
                         double target = slowStartWall + (elapsed - slowStartAt);
                         double ahead = target - wall.Elapsed.TotalSeconds;

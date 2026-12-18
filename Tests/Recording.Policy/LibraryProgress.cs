@@ -12,10 +12,11 @@ internal static class LibraryProgress {
         settings.RecordingDirectory = root;
         string first = Path.Combine(root, "full", "map", "first.mp4");
         string second = Path.Combine(root, "deaths", "map", "second.mp4");
+        long recordedAt = new DateTimeOffset(2025, 1, 2, 3, 4, 5, 123, TimeSpan.Zero).ToUnixTimeMilliseconds();
         Array jobs = Array.CreateInstance(jobType, 2);
         for (int i = 0; i < 2; i++) jobs.SetValue(Activator.CreateInstance(jobType,
             new object[] { new[] { new RecordingClip("source.mkv", 0, 1, "", 0) },
-                i == 0 ? first : second, "录像", false, false, false }), i);
+                i == 0 ? first : second, "录像", false, false, false, i == 0 ? recordedAt : 0L }), i);
         long id = (long)recorder.GetMethod("BeginFinalization", hidden)!.Invoke(null, [jobs])!;
         string[] Scan() => ((IEnumerable)library.GetMethod("Scan")!.Invoke(null, null)!).Cast<object>()
             .Select(entry => (string)entry.GetType().GetProperty("Path")!.GetValue(entry)!).ToArray();
@@ -25,6 +26,11 @@ internal static class LibraryProgress {
         try {
             Check(!Directory.Exists(root) && Scan().Order().SequenceEqual(new[] { first, second }.Order()),
                 "queued output rows require a physical MP4 to exist");
+            object firstRow = ((IEnumerable)library.GetMethod("Scan")!.Invoke(null, null)!).Cast<object>()
+                .First(entry => (string)entry.GetType().GetProperty("Path")!.GetValue(entry)! == first);
+            Check((DateTime)firstRow.GetType().GetProperty("ModifiedAt")!.GetValue(firstRow)!
+                    == DateTimeOffset.FromUnixTimeMilliseconds(recordedAt).LocalDateTime,
+                "pending export row lost its recorded timestamp");
             recorder.GetMethod("UpdateFinalization", hidden)!.Invoke(null, [id, first, .21d, .42d, "录像"]);
             object[] progressArgs = [first, 0d, ""];
             Check((bool)recorder.GetMethod("TryGetFinalizationProgress", hidden)!.Invoke(null, progressArgs)!
@@ -48,6 +54,9 @@ internal static class LibraryProgress {
             }
             File.Move(mux, first);
             Check(Scan().Count(path => path == first) == 1, "atomic publication duplicated the output row");
+            recorder.GetMethod("PreserveRecordedTime", hidden)!.Invoke(null, [jobs.GetValue(0)]);
+            Check(File.GetLastWriteTimeUtc(first) == DateTimeOffset.FromUnixTimeMilliseconds(recordedAt).UtcDateTime,
+                "completed export row did not keep its recorded timestamp");
         } finally {
             recorder.GetMethod("EndFinalization", hidden)!.Invoke(null, [id]);
         }

@@ -362,6 +362,12 @@ public sealed class QolSettings : EverestModuleSettings {
     [SettingRange(0, 200)]
     public int DeathReplayRetentionCount { get; set; } = 30;
 
+    // Un-exported sources are full-size MKV files, so they get their own limit instead
+    // of sharing the finished-video counts. 0 keeps every pending source.
+    [DefaultValue(10)]
+    [SettingRange(0, 500)]
+    public int PendingRecordingRetentionCount { get; set; } = 10;
+
     [DefaultValue("")]
     public string RecordingDirectory { get; set; } = "";
 

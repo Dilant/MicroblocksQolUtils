@@ -7,8 +7,9 @@
     <Compile Include="../../Source/RecordingSessionState.cs" Link="RecordingSessionState.cs" />
     <Compile Include="../../Source/RecordingTimeline.cs" Link="RecordingTimeline.cs" />
     <Compile Include="../../Source/RecordingLibrary.cs" Link="RecordingLibrary.cs" />
-    <Compile Include="../../Source/RecordingRecovery.cs" Link="RecordingRecovery.cs" />
+    <Compile Include="../../Source/RecordingPending.cs" Link="RecordingPending.cs" />
     <Compile Include="../../Source/RecordingFreezeMarkers.cs" Link="RecordingFreezeMarkers.cs" />
+    <Compile Include="../../Source/JournalLineReader.cs" Link="JournalLineReader.cs" />
     <Compile Include="../../Source/MusicEventReplayRenderer.cs" Link="MusicEventReplayRenderer.cs" />
     <Compile Include="../../Source/MusicTrackIds.cs" Link="MusicTrackIds.cs" />
   </ItemGroup>

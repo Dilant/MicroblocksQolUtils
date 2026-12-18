@@ -11,6 +11,7 @@ modoptions_microblocksqolutils_recordingautosaveontransition=Auto-save on room t
 modoptions_microblocksqolutils_bgmmode=Background music
 modoptions_microblocksqolutils_bgmmode_live=Keep the live mix
 modoptions_microblocksqolutils_bgmmode_seamless=Seamless auto-splice
+modoptions_microblocksqolutils_pendingretention=Keep at most this many un-exported recordings
 modoptions_microblocksqolutils_hidpifix=HiDPI fix
 modoptions_microblocksqolutils_materialacrylicbackground=Acrylic blurred background
 modoptions_microblocksqolutils_hudmaterialsurfaces=HUD card shadows, backgrounds, and borders

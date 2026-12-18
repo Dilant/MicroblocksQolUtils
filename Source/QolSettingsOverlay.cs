@@ -446,9 +446,14 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         MaterialUiKit.Text(MaterialTextUtil.Ellipsize(file.FileName, textWidth, 0.30f, UiFontWeight.Bold),
             new Vector2(textX, titleY), Vector2.Zero, MaterialTextRole.Label,
             palette.OnSurface, alpha, scaleOverride: 0.30f);
+        string pendingLabel = file.Pending
+            ? file.Recovered ? "崩溃恢复 · 待导出" : "待导出"
+            : "";
         string metadata = finalizing
             ? $"{file.ModifiedAt:yyyy-MM-dd HH:mm}  ·  {file.RelativeDirectory}"
-            : $"{file.ModifiedAt:yyyy-MM-dd HH:mm}  ·  {FormatBytes(file.SizeBytes)}  ·  {file.RelativeDirectory}";
+            : file.Pending
+                ? $"{file.ModifiedAt:yyyy-MM-dd HH:mm}  ·  {FormatBytes(file.SizeBytes)}  ·  {pendingLabel}"
+                : $"{file.ModifiedAt:yyyy-MM-dd HH:mm}  ·  {FormatBytes(file.SizeBytes)}  ·  {file.RelativeDirectory}";
         MaterialUiKit.Text(MaterialTextUtil.Ellipsize(metadata, textWidth, 0.24f),
             new Vector2(textX, titleY + 30f), Vector2.Zero, MaterialTextRole.Caption,
             palette.OnSurfaceVariant, alpha, scaleOverride: 0.24f);
@@ -457,7 +462,8 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
             RenderRecordingGeneration(status, new MaterialRect(textX, rect.Bottom - 22f,
                 rect.Right - 20f - textX, 6f), progress, palette, alpha);
         } else {
-            RenderFileAction(RecorderFileOpenRect(rect), "播放", false, palette, alpha, key + ".open");
+            RenderFileAction(RecorderFileOpenRect(rect), file.Pending ? "导出" : "播放",
+                false, palette, alpha, key + ".open");
             RenderFileAction(RecorderFileDeleteRect(rect), "删除", true, palette, alpha, key + ".delete");
         }
     }
@@ -775,7 +781,10 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         MaterialUiKit.Text(Trim(pending.Value.FileName, 52), new Vector2(modal.Center.X, modal.Y + 103f),
             new Vector2(0.5f, 0f), MaterialTextRole.Body, palette.OnSurfaceVariant, ease,
             scaleOverride: 0.29f);
-        MaterialUiKit.Text("文件会从磁盘永久删除，此操作无法撤销。", new Vector2(modal.Center.X, modal.Y + 145f),
+        MaterialUiKit.Text(pending.Value.Pending
+                ? "未导出的录制源会从磁盘永久删除，此操作无法撤销。"
+                : "文件会从磁盘永久删除，此操作无法撤销。",
+            new Vector2(modal.Center.X, modal.Y + 145f),
             new Vector2(0.5f, 0f), MaterialTextRole.Caption, new Color(255, 183, 190), ease,
             scaleOverride: 0.27f);
         RenderRecorderButton(RecordingDeleteCancelRect(modal), "取消", true, palette, ease,
@@ -889,7 +898,7 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
                 pendingRecordingDelete = recordingFiles[index];
                 Audio.Play("event:/ui/main/button_select");
             } else {
-                OpenRecording(recordingFiles[index]);
+                ActivateRecordingFile(recordingFiles[index]);
             }
             return;
         }
@@ -932,7 +941,7 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
             Audio.Play("event:/ui/main/button_invalid");
             return;
         }
-        OpenRecording(recordingFiles[fileIndex]);
+        ActivateRecordingFile(recordingFiles[fileIndex]);
     }
 
     private void AdjustRecorderSetting(SettingRow row, int direction) {
@@ -970,7 +979,11 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         RecordingLibraryEntry? pending = pendingRecordingDelete;
         pendingRecordingDelete = null;
         if (pending is null) return;
-        if (RecordingLibrary.DeleteRecording(pending.Value.Path, out string error)) {
+        string error;
+        bool deleted = pending.Value.Pending
+            ? RecordingLibrary.DeletePending(pending.Value.Source, out error)
+            : RecordingLibrary.DeleteRecording(pending.Value.Path, out error);
+        if (deleted) {
             ShowRecordingNotice($"已删除 {pending.Value.FileName}");
             RefreshRecordingFiles();
             Audio.Play("event:/ui/main/button_toggle_off");
@@ -990,7 +1003,18 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
         }
     }
 
-    private void OpenRecording(RecordingLibraryEntry file) {
+    private void ActivateRecordingFile(RecordingLibraryEntry file) {
+        if (file.Pending) {
+            if (AutoRecorder.ExportPending(file.Source, out string exportError)) {
+                ShowRecordingNotice($"已开始导出 {file.FileName}");
+                RefreshRecordingFiles();
+                Audio.Play("event:/ui/main/button_select");
+            } else {
+                ShowRecordingNotice($"无法导出：{exportError}");
+                Audio.Play("event:/ui/main/button_invalid");
+            }
+            return;
+        }
         if (RecordingLibrary.OpenRecording(file.Path, out string error)) {
             ShowRecordingNotice($"正在打开 {file.FileName}");
             Audio.Play("event:/ui/main/button_select");
@@ -1752,18 +1776,18 @@ internal sealed class QolSettingsOverlay : Entity, IMaterialAcrylicPage {
                 2000, 50000, 1000, value => $"{value / 1000f:0.#} Mbps"),
             Text("编码器", () => settings.RecordingEncoder, value => settings.RecordingEncoder = value, "auto / nvenc / qsv / amf…", 48));
         Group(RecorderSettingsSection.Storage,
-            Action("恢复未保存录像", "恢复", RecordingRecovery.Recover,
-                () => !RecordingRecovery.IsRecovering && !AutoRecorder.IsRecording && !AutoRecorder.IsFinalizing && !AutoRecorder.IsDeathReplayRecording),
-            Status("录像恢复", () => RecordingRecovery.Status),
             Range("最多保留手动录像", () => settings.RecordingRetentionCount, value => settings.RecordingRetentionCount = value,
                 0, 500, 10, value => value == 0 ? "不限" : $"{value} 个"),
             Range("最多保留自动录像", () => settings.AutoRecordingRetentionCount, value => settings.AutoRecordingRetentionCount = value,
                 0, 500, 10, value => value == 0 ? "不限" : $"{value} 个"),
             Range("最多保留死亡回放", () => settings.DeathReplayRetentionCount, value => settings.DeathReplayRetentionCount = value,
                 0, 200, 5, value => value == 0 ? "不限" : $"{value} 个"),
+            Range(Localized("modoptions_microblocksqolutils_pendingretention", "最多保留未导出录像"),
+                () => settings.PendingRecordingRetentionCount,
+                value => settings.PendingRecordingRetentionCount = value,
+                0, 500, 5, value => value == 0 ? "不限" : $"{value} 个"),
             Action("立即清理旧录像", "清理", AutoRecorder.CleanupRecordings,
-                () => (settings.RecordingRetentionCount > 0 || settings.AutoRecordingRetentionCount > 0 || settings.DeathReplayRetentionCount > 0)
-                    && !AutoRecorder.IsCleaning),
+                () => AutoRecorder.HasRetentionLimits(settings) && !AutoRecorder.IsCleaning),
             Text("输出根目录", () => settings.RecordingDirectory, value => settings.RecordingDirectory = value, "留空使用默认目录", 240));
         Group(RecorderSettingsSection.Controls,
             Action("键盘快捷键", "使用 Everest 设置", () => OpenBindingConfig(controller: false)),

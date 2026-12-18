@@ -147,14 +147,18 @@ public static class NativeCaptureBridge {
             GCHandle sfxHandle = default;
             FinalizeSfxCallback? sfxCallback = null;
             SfxRenderContext? sfxContext = null;
+            bool hasAudio = clips.Any(clip => File.Exists(Path.GetFullPath(clip.Source) + ".sfxevents")
+                || File.Exists(Path.GetFullPath(clip.Source) + ".music.jsonl"));
+            FinalizeProgressContext? progressContext = progress is null
+                ? null
+                : new FinalizeProgressContext(progress, hasAudio);
             try {
-                if (progress is not null) {
-                    progressHandle = GCHandle.Alloc(progress);
+                if (progressContext is not null) {
+                    progressHandle = GCHandle.Alloc(progressContext);
                     callback = ReportFinalizeProgress;
                 }
-                if (clips.Any(clip => File.Exists(Path.GetFullPath(clip.Source) + ".sfxevents")
-                    || File.Exists(Path.GetFullPath(clip.Source) + ".music.jsonl"))) {
-                    sfxContext = new SfxRenderContext(reconstructBgm);
+                if (hasAudio) {
+                    sfxContext = new SfxRenderContext(reconstructBgm, progressContext);
                     sfxHandle = GCHandle.Alloc(sfxContext);
                     sfxCallback = RenderSfx;
                 }
@@ -180,9 +184,39 @@ public static class NativeCaptureBridge {
         });
     }
 
+    private sealed class FinalizeProgressContext {
+        private readonly Action<double> callback;
+        private readonly double audioShare;
+        private bool audioActive;
+
+        internal FinalizeProgressContext(Action<double> callback, bool audioActive) {
+            this.callback = callback;
+            this.audioActive = audioActive;
+            audioShare = audioActive ? 0.15d : 0d;
+        }
+
+        internal void Audio(double value) {
+            if (!audioActive) return;
+            callback(Math.Clamp(value, 0d, 1d) * audioShare);
+        }
+
+        internal void EndAudio() => audioActive = false;
+
+        internal void Native(double value) {
+            if (audioActive) return;
+            callback(audioShare + Math.Clamp(value, 0d, 1d) * (1d - audioShare));
+        }
+    }
+
     private sealed class SfxRenderContext {
-        internal SfxRenderContext(bool reconstructBgm) => ReconstructBgm = reconstructBgm;
+        private readonly FinalizeProgressContext? progress;
+        internal SfxRenderContext(bool reconstructBgm, FinalizeProgressContext? progress) {
+            ReconstructBgm = reconstructBgm;
+            this.progress = progress;
+        }
         public bool ReconstructBgm { get; }
+        internal void ReportAudio(double value) => progress?.Audio(value);
+        internal void EndAudio() => progress?.EndAudio();
         public Exception? Error;
         /// <summary>The export's SFX track is missing or silent; callers keep the sources.</summary>
         public bool SfxMissing;
@@ -225,18 +259,25 @@ public static class NativeCaptureBridge {
                 clip.SeamlessFromPrevious, clip.BgmFollowsVideo)).ToArray();
             if (clips.Length == 0) throw new InvalidDataException("native SFX render clip list is empty");
             string journal = clips[0].Source + ".sfxevents";
-            long journalBytes = File.Exists(journal) ? new FileInfo(journal).Length : -1;
+            string musicJournal = clips[0].Source + ".music.jsonl";
+            bool hasJournal = File.Exists(journal);
+            bool hasMusicJournal = File.Exists(musicJournal);
+            long journalBytes = hasJournal ? new FileInfo(journal).Length : -1;
             Logger.Log(LogLevel.Info, "MicroblocksQolUtils/Recorder/EventReplay",
                 $"Export {clips.Length} clip(s) from {Path.GetFileName(clips[0].Source)}: "
                 + $"SFX journal {(journalBytes < 0 ? "missing" : journalBytes + " bytes")}");
+            double sfxShare = !hasJournal ? 0d : hasMusicJournal ? 0.5d : 1d;
+            double musicBase = hasJournal && hasMusicJournal ? 0.5d : 0d;
+            double musicShare = hasMusicJournal ? 1d - musicBase : 0d;
             // A missing journal is not an export failure: the video is still valid and the
             // music journal can still be mixed. It must never pass silently, though, because
             // the result is a recording whose gameplay SFX are simply absent.
-            if (!File.Exists(journal)) {
+            if (!hasJournal) {
                 renderContext.SfxMissing = true;
                 Logger.Log(LogLevel.Warn, "MicroblocksQolUtils/Recorder/EventReplay",
                     $"SFX event journal is missing ({journal}); exporting with music only");
-            } else if (!AudioEventReplayRenderer.RenderToSidecar(journal, sidecar, clips)) {
+            } else if (!AudioEventReplayRenderer.RenderToSidecar(journal, sidecar, clips,
+                           progress => renderContext.ReportAudio(progress * sfxShare))) {
                 renderContext.SfxMissing = true;
                 throw new InvalidDataException("offline FMOD SFX rendering produced no samples");
             } else if (!SidecarHasAudio(sidecar)) {
@@ -248,16 +289,18 @@ public static class NativeCaptureBridge {
                     $"SFX journal {Path.GetFileName(journal)} replayed as silence; "
                     + "the exported video will have music without gameplay sound effects");
             }
-            string musicJournal = clips[0].Source + ".music.jsonl";
             string musicSidecar = Path.ChangeExtension(sidecar, "bgmchunks");
-            if (File.Exists(musicJournal) && !MusicEventReplayRenderer.RenderToSidecar(
-                    musicJournal, musicSidecar, clips, renderContext.ReconstructBgm))
+            if (hasMusicJournal && !MusicEventReplayRenderer.RenderToSidecar(
+                    musicJournal, musicSidecar, clips, renderContext.ReconstructBgm,
+                    progress => renderContext.ReportAudio(musicBase + progress * musicShare)))
                 throw new InvalidDataException("offline FMOD music rendering produced no samples");
+            renderContext.EndAudio();
             return 0;
         } catch (Exception exception) {
             if (context != IntPtr.Zero && GCHandle.FromIntPtr(context).Target is SfxRenderContext renderContext) {
                 renderContext.Error = exception;
                 renderContext.SfxMissing = true;
+                renderContext.EndAudio();
             }
             Logger.LogDetailed(exception, "MicroblocksQolUtils/Recorder/EventReplay");
             return 1;
@@ -297,8 +340,8 @@ public static class NativeCaptureBridge {
     private static void ReportFinalizeProgress(float value, IntPtr context) {
         if (context == IntPtr.Zero) return;
         try {
-            if (GCHandle.FromIntPtr(context).Target is Action<double> progress) {
-                progress(Math.Clamp(value, 0f, 1f));
+            if (GCHandle.FromIntPtr(context).Target is FinalizeProgressContext progress) {
+                progress.Native(Math.Clamp(value, 0f, 1f));
             }
         } catch (Exception exception) {
             Logger.Log(LogLevel.Warn, "MicroblocksQolUtils/Recorder",

@@ -183,7 +183,9 @@ NativeCaptureBridge.FinalizeRecordingAsync([
     new RecordingClip(Path.Combine(output,"first.mkv"),resumed,.25,"",0,true)],
     Path.Combine(output,"saved-pause-fast.mp4"),encoder,1000,30,true,false,"",
     preferVideoCopy:true,progress:p=>seamProgress.Add(p)).GetAwaiter().GetResult();
-Check(!seamProgress.Any(p=>p>0 && p<.84), "real source keyframe/save pause fell back to full transcode");
+Check(seamProgress.Count > 1 && !seamProgress.Any(p => p > .16 && p < .86)
+    && seamProgress.Zip(seamProgress.Skip(1)).All(pair => pair.First <= pair.Second),
+    "real source keyframe/save pause fell back to full transcode or reported non-monotonic progress");
 Console.WriteLine($"PASS saved-pause GOP request + hard-cut packet copy: {seamTimer.Elapsed.TotalMilliseconds:F1} ms");
 NativeCaptureBridge.FinalizeRecordingAsync([new RecordingClip(Path.Combine(output,"first.mkv"),0,0.4,"",0),
     new RecordingClip(Path.Combine(output,"first.mkv"),0.8,0.4,"",0)],

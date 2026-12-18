@@ -60,16 +60,27 @@ namespace On.Celeste {
         public static void Transition(global::Celeste.Level l) => TransitionTo?.Invoke((l,n,d)=>{},l,new(),default);
     }
 }
+namespace Celeste.Mod.UI { public class CriticalErrorHandler { } }
 namespace Celeste.Mod {
     public enum LogLevel { Warn, Info }
     public static class Logger { public static void LogDetailed(Exception e,string tag)=>throw new Exception(tag,e); public static void Log(LogLevel l,string t,string m) {} }
-    public static class Everest { public static class Events { public static class Level {
-        public delegate void EndHandler(global::Celeste.Level l, Scene s, ref bool a, ref bool b);
-        public static event EndHandler? OnEnd;
-        public static event Action<global::Celeste.Level,LevelExit,LevelExit.Mode,Session,HiresSnow>? OnExit;
-        public static void End(global::Celeste.Level l, Scene s) { bool a=false,b=false; OnEnd?.Invoke(l,s,ref a,ref b); }
-        public static void Exit(global::Celeste.Level l, LevelExit exit, LevelExit.Mode mode) => OnExit?.Invoke(l,exit,mode,l.Session,new());
-    } } }
+    public static class Everest { public static class Events {
+        public static class Celeste {
+            public static event Action? OnExiting;
+            public static event Action? OnShutdown;
+            public static void Exiting() => OnExiting?.Invoke();
+            public static void Shutdown() => OnShutdown?.Invoke();
+        }
+        public static event Action<global::Celeste.Mod.UI.CriticalErrorHandler>? OnCriticalError;
+        public static void CriticalError() => OnCriticalError?.Invoke(new());
+        public static class Level {
+            public delegate void EndHandler(global::Celeste.Level l, Scene s, ref bool a, ref bool b);
+            public static event EndHandler? OnEnd;
+            public static event Action<global::Celeste.Level,LevelExit,LevelExit.Mode,Session,HiresSnow>? OnExit;
+            public static void End(global::Celeste.Level l, Scene s) { bool a=false,b=false; OnEnd?.Invoke(l,s,ref a,ref b); }
+            public static void Exit(global::Celeste.Level l, LevelExit exit, LevelExit.Mode mode) => OnExit?.Invoke(l,exit,mode,l.Session,new());
+        }
+    } }
 }
 namespace Celeste.Mod.MicroblocksQolUtils {
     public static class RecordingSavePause { public static bool Active; }
@@ -79,11 +90,14 @@ namespace Celeste.Mod.MicroblocksQolUtils {
         public bool AutoRecorderEnabled => AutomaticRecording != AutoRecordingMode.Off;
         public bool DeathReplayEnabled, RecordingRemoveFreezeFrames, RecordingEditingEnabled = true,
             RecordingKeepPausedFrames, RecordingKeepFailedAttempts;
-        public int DeathReplayBufferSeconds=30, RecordingRetentionCount, AutoRecordingRetentionCount, DeathReplayRetentionCount;
+        public int DeathReplayBufferSeconds=30, RecordingRetentionCount, AutoRecordingRetentionCount, DeathReplayRetentionCount,
+            PendingRecordingRetentionCount=10;
         public string RecordingDirectory="";
         public GoldenRecordingEnd GoldenRecordingEnd;
         public GoldenRecordingDeath GoldenRecordingDeath;
         public BgmRecordingMode BgmMode;
+        public string RecordingEncoder="auto", BgmEventMapFile="";
+        public int RecordingBitrateKbps=12000, RecordingFrameRate=60;
     }
     public static class MicroblocksQolUtilsModule { public static QolSettings Settings = new(); }
     public static class RecordingDeathRecovery { public static void Load(){} public static void Unload(){} public static void AfterEngineUpdate(){} }
@@ -122,14 +136,17 @@ namespace Celeste.Mod.MicroblocksQolUtils {
             if (FailNextStart) {FailNextStart=false;return null;}
             var r=new NativeRoomRecording{Path=path}; Started.Add(r); return r;
         }
-        public Task StopAsync(){Stopped=true;return Task.CompletedTask;}
+        public Task StopAsync(){Stopped=true;RecordingPending.Release(Path);return Task.CompletedTask;}
     }
     public static class NativeCaptureBridge { public static bool LastFinalizeMissingSfx; }
-    public static class NativeRecordingFinalizer {
-          public record Job(IReadOnlyList<RecordingClip> Clips,string Output,string Description,bool PreferVideoCopy);
-        public static List<Job> Jobs=[];
-        public static Task<bool> FinishAsync(IReadOnlyList<RecordingClip> clips,string output,string description,bool bgm,bool freeze,Action<double> progress,bool preferVideoCopy=false) {
-              Jobs.Add(new(clips,output,description,preferVideoCopy)); progress(1); return Task.FromResult(true);
+    internal static class NativeRecordingFinalizer {
+          internal record Job(IReadOnlyList<RecordingClip> Clips,string Output,string Description,bool PreferVideoCopy,RecordingExportOptions? Options=null);
+        internal static List<Job> Jobs=[];
+        internal static bool FailNext, CreateOutput;
+        internal static Task<bool> FinishAsync(IReadOnlyList<RecordingClip> clips,string output,string description,bool bgm,bool freeze,Action<double> progress,bool preferVideoCopy=false,RecordingExportOptions? options=null) {
+              if (FailNext) { FailNext=false; progress(0); return Task.FromResult(false); }
+              if (CreateOutput) { Directory.CreateDirectory(Path.GetDirectoryName(output)!); File.WriteAllText(output, "mp4"); File.WriteAllText(output + ".timeline.json", "{}"); }
+              Jobs.Add(new(clips,output,description,preferVideoCopy,options)); progress(1); return Task.FromResult(true);
         }
     }
 
@@ -142,6 +159,6 @@ namespace Celeste.Mod.MicroblocksQolUtils {
         string? Bus = null, AudioInstanceState? State = null, float[]? Attributes = null);
     internal static class AudioEventReplayRenderer {
         public static bool RenderCommandsToSidecar(IReadOnlyList<AudioCommand> commands,
-            string sidecarPath, double durationSeconds) => commands.Count > 0;
+            string sidecarPath, double durationSeconds, Action<double>? progress = null) => commands.Count > 0;
     }
 }

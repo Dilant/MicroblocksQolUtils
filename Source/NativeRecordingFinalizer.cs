@@ -10,13 +10,16 @@ internal static class NativeRecordingFinalizer {
         bool reconstructBgm,
         bool removeFreezeFrames,
         Action<double>? progress = null,
-        bool preferVideoCopy = false
+        bool preferVideoCopy = false,
+        RecordingExportOptions? options = null
     ) {
         try {
             if (clips.Count == 0 || clips.Any(clip => !File.Exists(clip.Source))) return false;
             progress?.Invoke(0d);
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-            QolSettings settings = MicroblocksQolUtilsModule.Settings;
+            // Pending exports carry the settings the recording was made with; live exports
+            // fall back to the current settings.
+            options ??= RecordingExportOptions.FromSettings();
             // Capture-time markers replace the whole-file scan. An empty or unreadable
             // list falls back to the legacy scan; only a readable list is authoritative.
             IReadOnlyList<(double Start, double End)>? freezeWindows = null;
@@ -25,12 +28,12 @@ internal static class NativeRecordingFinalizer {
             await NativeCaptureBridge.FinalizeRecordingAsync(
                 clips,
                 output,
-                settings.RecordingEncoder,
-                settings.RecordingBitrateKbps,
-                settings.RecordingFrameRate,
+                options.Encoder,
+                options.BitrateKbps,
+                options.FrameRate,
                 reconstructBgm,
                 removeFreezeFrames,
-                settings.BgmEventMapFile,
+                options.BgmEventMapFile,
                 preferVideoCopy: preferVideoCopy,
                 freezeWindows: freezeWindows,
                 progress: value => progress?.Invoke(value * 0.99d)

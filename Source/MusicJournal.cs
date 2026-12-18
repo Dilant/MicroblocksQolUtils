@@ -4,13 +4,18 @@ namespace Celeste.Mod.MicroblocksQolUtils;
 
 /// <summary>A per-sink durable music event stream. The recording phase stores no audio PCM.</summary>
 internal sealed class MusicJournal : IDisposable {
+    // A hard crash only loses the buffered tail: flush at least this often so the
+    // journal stays usable for a crash-recovered export.
+    private const int FlushIntervalMilliseconds = 250;
     private readonly StreamWriter writer;
     private readonly List<CaptureMusic> pending = new(256);
     private ulong? origin;
     private bool overflow;
+    private long lastFlush = Environment.TickCount64;
     internal MusicJournal(string path) {
         writer = new StreamWriter(path, false, new System.Text.UTF8Encoding(false));
         writer.WriteLine("{\"type\":\"header\",\"version\":1,\"clock\":\"first-video-frame\"}");
+        writer.Flush();
     }
     internal void Start(ulong timestamp) {
         origin = timestamp;
@@ -35,6 +40,10 @@ internal sealed class MusicJournal : IDisposable {
             timeline_milliseconds = value.TimelineMilliseconds, paused = value.Paused,
             playback_state = value.PlaybackState, parameters = value.Parameters
         }));
+        long now = Environment.TickCount64;
+        if (now - lastFlush < FlushIntervalMilliseconds) return;
+        writer.Flush();
+        lastFlush = now;
     }
     internal void Finish(bool complete) {
         bool valid = complete && !overflow;

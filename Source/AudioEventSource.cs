@@ -4,29 +4,46 @@ namespace Celeste.Mod.MicroblocksQolUtils;
 
 /// <summary>Validated command source, independent of FMOD and the rendering backend.</summary>
 internal sealed record AudioEventSource(ulong OriginNanos, IReadOnlyList<AudioCommand> Commands) {
+    /// <summary>Read a journal. A journal cut short by a crash (no footer, or a partial
+    /// trailing line) still yields every complete command it holds: pending exports must
+    /// be recoverable from a source that never got to stop cleanly.</summary>
     internal static AudioEventSource Read(string path) {
         ulong? origin = null;
         bool header = false, footer = false;
         long sequence = 0;
         List<AudioCommand> commands = [];
-        foreach (string line in File.ReadLines(path)) {
-            using var json = JsonDocument.Parse(line);
-            var row = json.RootElement;
-            if (footer) throw new InvalidDataException("Audio journal contains data after its footer.");
-            string? type = row.GetProperty("type").GetString();
-            if (!header && type != "header") throw new InvalidDataException("Missing audio journal header.");
-            switch (type) {
-                case "header":
+        using (JournalLineReader reader = new(path)) {
+            while (reader.TryNext(out JsonDocument? document)) {
+                using JsonDocument json = document!;
+                var row = json.RootElement;
+                string? type = row.TryGetProperty("type", out JsonElement kind) ? kind.GetString() : null;
+                if (type == "header") {
                     if (header || row.GetProperty("version").GetInt32() != 2)
                         throw new InvalidDataException("Unsupported audio journal version.");
                     header = true;
+                    continue;
+                }
+                if (!header) {
+                    reader.MarkIncomplete();
                     break;
-                case "origin":
+                }
+                if (type == "origin") {
                     if (origin is not null) throw new InvalidDataException("Duplicate audio origin.");
                     origin = row.GetProperty("timestampNanos").GetUInt64();
+                    continue;
+                }
+                if (type == "footer") {
+                    footer = true;
+                    if (!row.GetProperty("complete").GetBoolean() || row.GetProperty("events").GetInt64() != sequence)
+                        reader.MarkIncomplete();
                     break;
-                case "event":
-                    if (row.GetProperty("sequence").GetInt64() != ++sequence)
+                }
+                if (type != "event") {
+                    reader.MarkIncomplete();
+                    break;
+                }
+                try {
+                    if (row.GetProperty("sequence").GetInt64() != sequence + 1)
                         throw new InvalidDataException("Missing or unordered audio command.");
                     commands.Add(new(row.GetProperty("TimestampNanos").GetUInt64(),
                         row.GetProperty("InstanceId").GetUInt64(), row.GetProperty("EventPath").GetString()!,
@@ -38,16 +55,18 @@ internal sealed record AudioEventSource(ulong OriginNanos, IReadOnlyList<AudioCo
                             ? state.Deserialize<AudioInstanceState>() : null,
                         row.TryGetProperty("Attributes", out var attributes) && attributes.ValueKind != JsonValueKind.Null
                             ? attributes.Deserialize<float[]>() : null));
+                    sequence++;
+                } catch (Exception exception) when (exception is InvalidOperationException or InvalidDataException
+                    or KeyNotFoundException or FormatException or JsonException) {
+                    // A crash can truncate the tail of the last command; keep the prefix.
+                    reader.MarkIncomplete();
                     break;
-                case "footer":
-                    if (!row.GetProperty("complete").GetBoolean() || row.GetProperty("events").GetInt64() != sequence)
-                        throw new InvalidDataException("Audio event capture is incomplete.");
-                    footer = true;
-                    break;
-                default: throw new InvalidDataException($"Unknown audio journal entry: {type}");
+                }
             }
+            if (!header || !footer || reader.Incomplete || origin is null)
+                Logger.Log(LogLevel.Warn, "MicroblocksQolUtils/Recorder/EventReplay",
+                    $"SFX journal {Path.GetFileName(path)} is incomplete (interrupted capture); replaying {commands.Count} command(s)");
         }
-        if (!header || !footer || origin is null) throw new InvalidDataException("Truncated audio event capture.");
-        return new(origin.Value, commands);
+        return new(origin ?? 0, commands);
     }
 }

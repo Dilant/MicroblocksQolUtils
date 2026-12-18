@@ -41,6 +41,10 @@ internal sealed class AudioEventJournal : IDisposable {
         }
     }
 
+    // A hard crash only loses the buffered tail: flush at least this often so the
+    // journal stays usable for a crash-recovered export.
+    private const int FlushIntervalMilliseconds = 250;
+
     internal AudioEventJournal(string path, int capacity = 16384) {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var writer = new StreamWriter(path, false, new System.Text.UTF8Encoding(false));
@@ -49,9 +53,16 @@ internal sealed class AudioEventJournal : IDisposable {
         });
         writerTask = Task.Run(async () => {
             try {
+                long lastFlush = Environment.TickCount64;
                 await writer.WriteLineAsync("{\"type\":\"header\",\"version\":2,\"clock\":\"capture-monotonic-nanos\"}");
-                await foreach (object entry in queue.Reader.ReadAllAsync())
+                await writer.FlushAsync();
+                await foreach (object entry in queue.Reader.ReadAllAsync()) {
                     await writer.WriteLineAsync(JsonSerializer.Serialize(entry));
+                    long now = Environment.TickCount64;
+                    if (now - lastFlush < FlushIntervalMilliseconds) continue;
+                    await writer.FlushAsync();
+                    lastFlush = now;
+                }
                 await writer.WriteLineAsync(JsonSerializer.Serialize(new {
                     type = "footer", complete = !incomplete, events = sequence
                 }));

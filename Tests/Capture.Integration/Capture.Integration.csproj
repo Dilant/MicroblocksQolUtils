@@ -19,6 +19,7 @@
     <Compile Include="../../Source/FmodSfxTap.cs" Link="FmodSfxTap.cs"/>
     <Compile Include="../../Source/FmodCaptureClock.cs" Link="FmodCaptureClock.cs"/>
     <Compile Include="../../Source/AudioEventReplayRenderer.cs" Link="AudioEventReplayRenderer.cs"/>
+    <Compile Include="../../Source/JournalLineReader.cs" Link="JournalLineReader.cs"/>
     <Compile Include="../../Source/AudioEventSource.cs" Link="AudioEventSource.cs"/>
     <Compile Include="../../Source/MusicEventReplayRenderer.cs" Link="MusicEventReplayRenderer.cs"/>
     <Compile Include="../../Source/SdlFrameSource.cs" Link="SdlFrameSource.cs"/><Compile Include="../../Source/PresentationClock.cs" Link="PresentationClock.cs"/>

@@ -601,5 +601,348 @@ foreach(bool deepCutscene in new[]{false,true}) {
     Check(MusicTrackIds.For(0xABC, stop: true) == live, "a stop used a different track id");
     Check(MusicTrackIds.For(0xABC, stop: false) != live, "a reused instance pointer shared the stopped track id");
 }
+// Non-completed level exits keep the finished source as a pending export instead of
+// discarding it; the library lists it and exports it on demand.
+string IsolatedRoot(string name) {
+    string isolated = Path.Combine(root, name);
+    if (Directory.Exists(isolated)) Directory.Delete(isolated, true);
+    Directory.CreateDirectory(isolated);
+    return isolated;
+}
+void WaitFinalizing() { for (int i = 0; i < 400 && AutoRecorder.IsFinalizing; i++) Thread.Sleep(10); }
+string MakeSource(NativeRoomRecording recording) {
+    Directory.CreateDirectory(Path.GetDirectoryName(recording.Path)!);
+    File.WriteAllText(recording.Path, "mkv");
+    File.WriteAllText(recording.Path + ".sfxevents", "{}");
+    return Path.GetFullPath(recording.Path);
+}
+foreach (bool completed in new[] { false, true }) {
+    string r = IsolatedRoot(completed ? "exit-complete" : "exit-pending");
+    var(l, p, b) = Begin(AutoRecordingMode.Chapter);
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    Tick(l); Advance(6);
+    var source = NativeRoomRecording.Started[0];
+    string sourcePath = MakeSource(source);
+    if (completed) { l.Completed = true; Tick(l); }
+    Everest.Events.Level.End(l, new Scene());
+    if (completed) {
+        Check(NativeRecordingFinalizer.Jobs.Count == 1, "completed chapter must export immediately");
+        WaitFinalizing();
+        Check(RecordingPending.List(r).Count == 0 && !File.Exists(sourcePath),
+            "completed chapter left a pending source behind");
+    } else {
+        Check(NativeRecordingFinalizer.Jobs.Count == 0, "plain level exit must not export");
+        Check(!AutoRecorder.IsRecording && source.Stopped, "level exit did not close the capture");
+        var pending = RecordingPending.List(r);
+        Check(pending.Count == 1 && pending[0].Source == sourcePath, "level exit did not keep a pending manifest");
+        RecordingManifest manifest = pending[0].Manifest;
+        Check(manifest.Sealed && manifest.Kind == "auto" && manifest.Output.EndsWith(".mp4")
+            && manifest.Clips is { Length: 1 } && Math.Abs(manifest.Clips.Sum(c => c.DurationSeconds) - 6) < 0.01,
+            "sealed manifest lost the timeline or output");
+        var scan = RecordingLibrary.Scan();
+        Check(scan.Count == 1 && scan[0].Pending && !scan[0].Recovered
+            && scan[0].Kind == RecordingLibraryKind.Automatic && scan[0].Source == sourcePath
+            && scan[0].Path == Path.GetFullPath(manifest.Output), "library did not list the pending row");
+        Check(AutoRecorder.ExportPending(scan[0].Source, out string exportError),
+            "pending export did not start: " + exportError);
+        WaitFinalizing();
+        var job = NativeRecordingFinalizer.Jobs.Single();
+        Check(job.Output == manifest.Output && job.Clips.Count == 1, "pending export target/timeline");
+        Check(RecordingPending.List(r).Count == 0 && !File.Exists(sourcePath)
+            && !File.Exists(RecordingPending.ManifestPath(sourcePath)), "pending export did not clean its source");
+        Check(RecordingLibrary.Scan().Count == 0, "exported recording lingered as a pending row");
+    }
+}
+// Stop & save immediately exports; explicit discard leaves nothing pending.
+foreach (bool save in new[] { false, true }) {
+    string r = IsolatedRoot(save ? "manual-save" : "manual-discard");
+    var(l, p, b) = Begin(AutoRecordingMode.Chapter);
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    Tick(l); Advance(5);
+    var source = NativeRoomRecording.Started[0];
+    string sourcePath = MakeSource(source);
+    AutoRecorder.StopManual(l, save); Tick(l);
+    if (save) {
+        Check(NativeRecordingFinalizer.Jobs.Count == 1, "manual stop & save must export immediately");
+        WaitFinalizing();
+        Check(!File.Exists(sourcePath) && RecordingPending.List(r).Count == 0,
+            "manual save kept the source or manifest");
+    } else {
+        Check(NativeRecordingFinalizer.Jobs.Count == 0, "discard must not export");
+        Check(RecordingPending.List(r).Count == 0 && !File.Exists(RecordingPending.ManifestPath(sourcePath)),
+            "discard left a pending manifest behind");
+    }
+}
+// A crash while recording leaves an unsealed manifest; the library offers it as a
+// recovered pending row and exports the full checkpointed range.
+{
+    string r = IsolatedRoot("crash-recover");
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    string folder = Path.Combine(r, ".working", "test_chapter|0");
+    Directory.CreateDirectory(folder);
+    string src = Path.Combine(folder, "full-20260101-000000-000-crash.mkv");
+    File.WriteAllText(src, "mkv");
+    RecordingPending.Register(src, new RecordingManifest {
+        Kind = "full", Output = Path.Combine(r, "full", "test_chapter", "out.mp4"),
+        CreatedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+    });
+    RecordingPending.Checkpoint(src, 5);
+    RecordingPending.Release(src);
+    var pending = RecordingPending.List(r);
+    Check(pending.Count == 1 && !pending[0].Manifest.Sealed && Math.Abs(pending[0].Manifest.Seconds - 5) < 0.001,
+        "crash manifest did not keep the checkpointed position");
+    var scan = RecordingLibrary.Scan();
+    Check(scan.Count == 1 && scan[0].Pending && scan[0].Recovered, "crash row was not marked recovered");
+    int before = NativeRecordingFinalizer.Jobs.Count;
+    Check(AutoRecorder.ExportPending(src, out string crashError), "crash export did not start: " + crashError);
+    WaitFinalizing();
+    var job = NativeRecordingFinalizer.Jobs[before];
+    Check(job.Clips.Count == 1 && Math.Abs(job.Clips[0].DurationSeconds - 5) < 0.001
+        && job.Clips[0].BgmFollowsVideo && job.PreferVideoCopy, "crash export did not rebuild its full range");
+    Check(!File.Exists(src) && RecordingPending.List(r).Count == 0, "crash export left the source behind");
+}
+// A successful pending export keeps the recording's original timestamp.
+{
+    string r = IsolatedRoot("pending-timestamp");
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    string folder = Path.Combine(r, ".working", "test_chapter|0");
+    Directory.CreateDirectory(folder);
+    string src = Path.Combine(folder, "full-20250102-030405-678-timestamp.mkv");
+    File.WriteAllText(src, "mkv");
+    long created = new DateTimeOffset(2025, 1, 2, 3, 4, 5, 123, TimeSpan.Zero).ToUnixTimeMilliseconds();
+    string output = Path.Combine(r, "full", "test_chapter", "timestamp.mp4");
+    RecordingPending.Register(src, new RecordingManifest {
+        Kind = "full", Output = output, CreatedAtUnixMs = created
+    });
+    RecordingPending.Seal(src, [new RecordingClip(src, 0, 3, "", 0, BgmFollowsVideo: true)], output,
+        false, false, false, RecordingExportOptions.FromSettings());
+    RecordingPending.Release(src);
+    NativeRecordingFinalizer.CreateOutput = true;
+    try {
+        Check(AutoRecorder.ExportPending(src, out string timestampError),
+            "timestamp export did not start: " + timestampError);
+        WaitFinalizing();
+        Check(File.Exists(output)
+            && File.GetLastWriteTimeUtc(output) == DateTimeOffset.FromUnixTimeMilliseconds(created).UtcDateTime,
+            "successful export lost its recorded timestamp");
+        Check(!File.Exists(src), "timestamp export left its source behind");
+    } finally {
+        NativeRecordingFinalizer.CreateOutput = false;
+    }
+}
+// A version-1 manifest from an older build still lists as a recovered pending row.
+{
+    string r = IsolatedRoot("legacy-recover");
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    string folder = Path.Combine(r, ".working", "test_chapter|0");
+    Directory.CreateDirectory(folder);
+    string src = Path.Combine(folder, "full-20250102-030405-678-legacy.mkv");
+    File.WriteAllText(src, "mkv");
+    File.WriteAllText(RecordingPending.ManifestPath(src), "{\"Version\":1,\"Seconds\":7}");
+    var pending = RecordingPending.List(r);
+    long startedAt = new DateTimeOffset(2025, 1, 2, 3, 4, 5, 678, TimeSpan.Zero).ToUnixTimeMilliseconds();
+    Check(pending.Count == 1 && pending[0].Manifest.Seconds == 7 && !pending[0].Manifest.Sealed
+        && pending[0].Manifest.Unedited && pending[0].Manifest.CreatedAtUnixMs == startedAt
+        && pending[0].Manifest.Output.EndsWith("recovered/full-20250102-030405-678-legacy.mp4"),
+        "legacy manifest was not upgraded into a pending row");
+    Check(RecordingLibrary.Scan().Count(entry => entry.Recovered) == 1, "legacy manifest not listed");
+    Check(RecordingLibrary.DeletePending(src, out string deleteError),
+        "legacy pending row could not be deleted: " + deleteError);
+    Check(!File.Exists(src) && RecordingPending.List(r).Count == 0, "pending delete kept its files");
+}
+// Window close / quit finalizes the active source and keeps it pending; death replays are discarded.
+{
+    string r = IsolatedRoot("window-close");
+    var(l, p, b) = Begin(AutoRecordingMode.Chapter, replay: true);
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    Tick(l); Advance(4);
+    var full = NativeRoomRecording.Started[0];
+    string sourcePath = MakeSource(full);
+    Everest.Events.Celeste.Exiting();
+    Check(!AutoRecorder.IsRecording && !AutoRecorder.IsDeathReplayRecording, "window close did not stop captures");
+    var pending = RecordingPending.List(r);
+    Check(pending.Count == 1 && pending[0].Source == sourcePath && pending[0].Manifest.Sealed,
+        "window close did not keep the recording pending");
+    Check(NativeRecordingFinalizer.Jobs.Count == 0, "window close must not export");
+}
+// An in-game crash closes the capture immediately and does not restart it in the same run.
+{
+    string r = IsolatedRoot("critical-error");
+    var(l, p, b) = Begin(AutoRecordingMode.Chapter);
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    Tick(l); Advance(3);
+    var source = NativeRoomRecording.Started[0];
+    string sourcePath = MakeSource(source);
+    Everest.Events.CriticalError();
+    Check(!AutoRecorder.IsRecording, "critical error did not close the capture");
+    Check(RecordingPending.List(r).Count == 1 && RecordingPending.List(r)[0].Source == sourcePath,
+        "critical error did not keep the recording pending");
+    Advance(2); Tick(l);
+    Check(!AutoRecorder.IsRecording, "crash overlay restarted capture in the same run");
+}
+// A same-scene teleport (run key change) finalizes the previous area's source instead of deleting it.
+{
+    string r = IsolatedRoot("teleport-pending");
+    var(l, p, b) = Begin(AutoRecordingMode.Chapter);
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    Tick(l); Advance(3);
+    var source = NativeRoomRecording.Started[0];
+    string sourcePath = MakeSource(source);
+    l.Session.Area.SID = "other/chapter";
+    Tick(l);
+    var pending = RecordingPending.List(r);
+    Check(pending.Count == 1 && pending[0].Source == sourcePath && pending[0].Manifest.Sealed,
+        "teleport did not keep the finished source pending");
+    Check(AutoRecorder.IsRecording && NativeRoomRecording.Started.Count == 2, "new area did not start a fresh recording");
+}
+// Pending operations only accept sources under the output root's .working directory.
+{
+    string r = IsolatedRoot("pending-confinement");
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    string outside = Path.Combine(r, "outside.mkv");
+    File.WriteAllText(outside, "mkv");
+    RecordingPending.Register(outside, new RecordingManifest {
+        Kind = "full", Output = Path.Combine(r, "full", "test_chapter", "outside.mp4"),
+        CreatedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+    });
+    RecordingPending.Checkpoint(outside, 4);
+    RecordingPending.Release(outside);
+    Check(!AutoRecorder.ExportPending(outside, out _), "export accepted a pending source outside .working");
+    Check(!RecordingLibrary.DeletePending(outside, out _), "delete accepted a pending source outside .working");
+    Check(File.Exists(outside), "rejected pending delete removed its source");
+}
+// A live export missing gameplay SFX keeps its source as a retryable pending row and
+// removes the incomplete output instead of leaving a completed MP4 that prunes the source.
+{
+    string r = IsolatedRoot("missing-sfx");
+    var(l, p, b) = Begin(AutoRecordingMode.Chapter);
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    Tick(l); Advance(4);
+    var source = NativeRoomRecording.Started[0];
+    string sourcePath = MakeSource(source);
+    NativeCaptureBridge.LastFinalizeMissingSfx = true;
+    NativeRecordingFinalizer.CreateOutput = true;
+    try {
+        AutoRecorder.StopManual(l, true); Tick(l);
+        WaitFinalizing();
+        for (int i = 0; i < 400 && AutoRecorder.IsCleaning; i++) Thread.Sleep(10);
+        var pending = RecordingPending.List(r);
+        Check(pending.Count == 1 && pending[0].Source == sourcePath && File.Exists(sourcePath),
+            "missing-SFX export did not keep its source pending");
+        string output = pending[0].Manifest.Output;
+        Check(!File.Exists(output) && !File.Exists(output + ".timeline.json"),
+            "missing-SFX export left its incomplete output behind");
+        Check(RecordingLibrary.Scan().Count(entry => entry.Pending) == 1,
+            "missing-SFX source was not listed as a pending row");
+    } finally {
+        NativeCaptureBridge.LastFinalizeMissingSfx = false;
+        NativeRecordingFinalizer.CreateOutput = false;
+    }
+}
+// Cleanup drops a stale pending source whose export already produced its MP4 and timeline,
+// and an abandoned manifest that can never become an exportable pending row.
+{
+    string r = IsolatedRoot("stale-pending");
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    string folder = Path.Combine(r, ".working", "test_chapter|0");
+    Directory.CreateDirectory(folder);
+    string src = Path.Combine(folder, "full-stale.mkv");
+    File.WriteAllText(src, "mkv");
+    string output = Path.Combine(r, "full", "test_chapter", "stale.mp4");
+    Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+    File.WriteAllText(output, "mp4");
+    File.WriteAllText(output + ".timeline.json", "{}");
+    RecordingPending.Register(src, new RecordingManifest {
+        Kind = "full", Output = output, CreatedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+    });
+    RecordingPending.Seal(src, [new RecordingClip(src, 0, 3, "", 0, BgmFollowsVideo: true)], output,
+        false, false, false, RecordingExportOptions.FromSettings());
+    RecordingPending.Release(src);
+    string orphan = Path.Combine(folder, "full-zero.mkv");
+    File.WriteAllText(orphan, "mkv");
+    string orphanManifest = RecordingPending.ManifestPath(orphan);
+    File.WriteAllText(orphanManifest, "{\"Version\":2,\"Seconds\":0}");
+    File.SetLastWriteTimeUtc(orphan, DateTime.UtcNow.AddHours(-2));
+    File.SetLastWriteTimeUtc(orphanManifest, DateTime.UtcNow.AddHours(-2));
+    Check(RecordingLibrary.Scan().Count(entry => entry.Pending) == 0, "completed output listed a stale pending row");
+    AutoRecorder.CleanupRecordings();
+    for (int i = 0; i < 400 && AutoRecorder.IsCleaning; i++) Thread.Sleep(10);
+    Check(!File.Exists(src) && !File.Exists(orphan) && RecordingPending.List(r).Count == 0,
+        "cleanup kept a stale or unexportable pending source");
+}
+// A failed export keeps the source and its manifest, so the library can retry it.
+{
+    string r = IsolatedRoot("export-retry");
+    var(l, p, b) = Begin(AutoRecordingMode.Chapter);
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    Tick(l); Advance(4);
+    var source = NativeRoomRecording.Started[0];
+    string sourcePath = MakeSource(source);
+    Everest.Events.Level.End(l, new Scene());
+    Check(RecordingLibrary.Scan().Count(entry => entry.Pending) == 1, "retry setup missing pending row");
+    NativeRecordingFinalizer.FailNext = true;
+    Check(AutoRecorder.ExportPending(sourcePath, out string failError), "failed export did not start: " + failError);
+    WaitFinalizing();
+    var afterFail = RecordingLibrary.Scan();
+    Check(afterFail.Count == 1 && afterFail[0].Pending && !afterFail[0].Recovered && File.Exists(sourcePath),
+        "failed export did not keep a retryable pending row");
+    Check(AutoRecorder.ExportPending(sourcePath, out string retryError), "retry export did not start: " + retryError);
+    WaitFinalizing();
+    Check(RecordingPending.List(r).Count == 0 && !File.Exists(sourcePath), "retry export left the source behind");
+}
+// Un-exported sources have their own retention limit (default 10), separate from the
+// finished-video counts; the oldest pending source is removed first.
+{
+    string r = IsolatedRoot("pending-retention");
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r;
+    MicroblocksQolUtilsModule.Settings.AutoRecordingRetentionCount = 0;
+    MicroblocksQolUtilsModule.Settings.RecordingRetentionCount = 0;
+    MicroblocksQolUtilsModule.Settings.DeathReplayRetentionCount = 0;
+    MicroblocksQolUtilsModule.Settings.PendingRecordingRetentionCount = 1;
+    void AddPending(int index, string kind, DateTime createdUtc, string target = "") {
+        string dir = target.Length > 0 ? target : r;
+        string src = Path.Combine(dir, ".working", "test_chapter|0", $"full-old-{index}.mkv");
+        Directory.CreateDirectory(Path.GetDirectoryName(src)!);
+        File.WriteAllText(src, "mkv");
+        string output = Path.Combine(dir, "auto", "test_chapter", $"old-{index}.mp4");
+        RecordingPending.Register(src, new RecordingManifest {
+            Kind = kind, Output = output,
+            CreatedAtUnixMs = new DateTimeOffset(createdUtc).ToUnixTimeMilliseconds()
+        });
+        RecordingPending.Seal(src, [new RecordingClip(src, 0, 3, "", 0, BgmFollowsVideo: true)], output,
+            false, false, false, RecordingExportOptions.FromSettings());
+        RecordingPending.Release(src);
+    }
+    AddPending(0, "auto", DateTime.UtcNow.AddMinutes(-10));
+    AddPending(1, "auto", DateTime.UtcNow.AddMinutes(-5));
+    AddPending(2, "full", DateTime.UtcNow.AddMinutes(-1));
+    Check(RecordingPending.List(r).Count == 3, "retention setup lost a pending source");
+    for (int i = 0; i < 400 && AutoRecorder.IsCleaning; i++) Thread.Sleep(10);
+    AutoRecorder.CleanupRecordings();
+    for (int i = 0; i < 400 && AutoRecorder.IsCleaning; i++) Thread.Sleep(10);
+    var retained = RecordingPending.List(r);
+    Check(retained.Count == 1 && retained[0].Source.EndsWith("full-old-2.mkv"),
+        "pending retention did not delete the oldest sources");
+    // 0 disables the pending limit even when the finished-video limits are off.
+    MicroblocksQolUtilsModule.Settings.PendingRecordingRetentionCount = 0;
+    AddPending(3, "auto", DateTime.UtcNow.AddMinutes(-20));
+    AddPending(4, "auto", DateTime.UtcNow.AddMinutes(-15));
+    for (int i = 0; i < 400 && AutoRecorder.IsCleaning; i++) Thread.Sleep(10);
+    AutoRecorder.CleanupRecordings();
+    for (int i = 0; i < 400 && AutoRecorder.IsCleaning; i++) Thread.Sleep(10);
+    Check(RecordingPending.List(r).Count == 3, "a zero pending limit still deleted sources");
+    // Default is 10 un-exported sources, independent of the finished-video counts.
+    string r2 = IsolatedRoot("pending-default-limit");
+    MicroblocksQolUtilsModule.Settings.RecordingDirectory = r2;
+    MicroblocksQolUtilsModule.Settings.PendingRecordingRetentionCount = 10;
+    for (int i = 0; i < 12; i++) AddPending(i, "full", DateTime.UtcNow.AddMinutes(-60 + i), r2);
+    for (int i = 0; i < 400 && AutoRecorder.IsCleaning; i++) Thread.Sleep(10);
+    AutoRecorder.CleanupRecordings();
+    for (int i = 0; i < 400 && AutoRecorder.IsCleaning; i++) Thread.Sleep(10);
+    var kept = RecordingPending.List(r2);
+    Check(kept.Count == 10 && kept.All(entry => !entry.Source.EndsWith("full-old-0.mkv")
+            && !entry.Source.EndsWith("full-old-1.mkv")),
+        "the default pending limit did not keep the ten newest sources");
+}
 AutoRecorder.Unload();
 Console.WriteLine($"Recorder regression checks passed: {checks}");

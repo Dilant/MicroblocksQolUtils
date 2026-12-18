@@ -60,9 +60,14 @@ internal static class AudioReplayTests {
             "Asynchronous start/stop commands were lost or restarted stopped music");
         Ok(studio.getEvent("event:/music/lvl1/main", out var vanilla));
         Ok(vanilla.getID(out Guid vanillaId));
+        var musicProgress = new List<double>();
         Check(AudioEventReplayRenderer.RenderCommandsToSidecar(
-            [new(0, 1, "guid://" + vanillaId, "start", Bus: "music")], sidecar, 3), "GUID music render failed");
+            [new(0, 1, "guid://" + vanillaId, "start", Bus: "music")], sidecar, 3, musicProgress.Add),
+            "GUID music render failed");
         Check(Rms(ReadSamples(sidecar), 1, 1) > 0.0001, "GUID music is silent");
+        Check(musicProgress.Count > 1 && musicProgress[^1] == 1d
+            && musicProgress.Zip(musicProgress.Skip(1)).All(pair => pair.First <= pair.Second),
+            "offline audio render progress was not monotonic or never completed");
         Check(!AudioEventReplayRenderer.RenderCommandsToSidecar(
             [new(0, 1, "event:/missing/replay-regression", "start", Bus: "music")], sidecar, 1),
             "Missing music event was reported as success");
