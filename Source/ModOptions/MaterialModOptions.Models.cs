@@ -1,0 +1,142 @@
+using System.Reflection;
+using Microsoft.Xna.Framework;
+
+namespace Celeste.Mod.MicroblocksQolUtils;
+
+public sealed partial class MaterialModOptions {
+
+    private sealed class ModTab(string id, string title, string version, List<TextMenu.Item> items,
+        bool pinnable) {
+        public string Id { get; } = id;
+        public string Title { get; } = title;
+        public string Version { get; } = version;
+        public List<TextMenu.Item> Items { get; } = items;
+        public string Icon { get; } = ResolveTabIcon(id, title);
+        public int AccentIndex { get; } = (int)(StableHash(id) % (uint)TabAccentSeeds.Length);
+        public bool Pinnable { get; } = pinnable;
+        public int Selection { get; set; } = -1;
+    }
+
+    private readonly record struct TabVisual(string Icon, Color Accent);
+
+    private sealed class StringSettingEntry(
+        string displayName,
+        TextMenu.Item item,
+        Func<string> getter,
+        Action<string> setter,
+        int minLength,
+        int maxLength
+    ) {
+        public string DisplayName { get; } = displayName;
+        public TextMenu.Item Item { get; } = item;
+        public Func<string> Getter { get; } = getter;
+        public Action<string> Setter { get; } = setter;
+        public int MinLength { get; } = minLength;
+        public int MaxLength { get; } = maxLength;
+
+        public string Value() => Getter();
+    }
+
+    private readonly record struct OptionSnapshot(
+        string Label,
+        OptionKind Kind,
+        int Index,
+        List<string> Options,
+        List<object> Entries,
+        FieldInfo IndexField,
+        FieldInfo? PreviousIndexField,
+        FieldInfo? ChangeField
+    );
+
+    private sealed class OptionMetadata {
+        public bool Valid;
+        public FieldInfo? LabelField;
+        public FieldInfo? IndexField;
+        public FieldInfo? PreviousIndexField;
+        public FieldInfo? ValuesField;
+        public FieldInfo? ChangeField;
+        public Delegate? Change;
+        public OptionKind Kind;
+        public readonly List<string> Labels = [];
+        public readonly List<object> Entries = [];
+    }
+
+    private readonly record struct IntSliderSnapshot(
+        string Label,
+        int Value,
+        int Minimum,
+        int Maximum
+    );
+
+    private readonly record struct RowEntry(
+        TextMenu.Item Item,
+        TextMenuExt.EaseInSubHeaderExt? Description
+    );
+
+    private readonly record struct RowPlacement(
+        TextMenu.Item Item,
+        TextMenuExt.EaseInSubHeaderExt? Description,
+        MaterialRect Rect
+    );
+
+    private readonly record struct CompositePlacement(
+        TextMenu.Item Container,
+        TextMenu.Item Item,
+        int Index,
+        MaterialRect Rect
+    );
+
+    private readonly record struct PopupDescriptionLayout(
+        TextMenuExt.EaseInSubHeaderExt Description,
+        List<string> Lines,
+        float Width,
+        float Height
+    );
+
+    private enum CloseDestination {
+        None,
+        PauseMenu,
+        Game
+    }
+
+    private enum SearchTarget {
+        None,
+        Tabs,
+        Settings
+    }
+
+    private readonly record struct ModOptionsLayout(
+        MaterialRect Frame,
+        MaterialRect Header,
+        MaterialRect Navigation,
+        MaterialRect TabSearch,
+        MaterialRect NavigationItems,
+        MaterialRect Content,
+        MaterialRect ContentHeader,
+        MaterialRect SettingSearch,
+        MaterialRect Rows
+    ) {
+        public static ModOptionsLayout Create(float transition) {
+            MaterialSplitPageLayout page = MaterialSplitPageLayout.Create(transition);
+            MaterialRect tabSearch = new(
+                page.Navigation.X + 12f,
+                page.Navigation.Y + 14f,
+                page.Navigation.Width - 24f,
+                52f
+            );
+            MaterialRect navigationItems = page.NavigationItems(116f);
+            MaterialRect contentHeader = page.ContentHeader;
+            MaterialRect settingSearch = new(
+                contentHeader.Right - 430f,
+                contentHeader.Center.Y - 23f,
+                430f,
+                46f
+            );
+            return new ModOptionsLayout(page.Frame, page.Header, page.Navigation, tabSearch,
+                navigationItems, page.Content, contentHeader, settingSearch, page.ContentBody);
+        }
+
+        public MaterialRect Tab(int index, float scrollOffset) =>
+            MaterialSplitPageLayout.Tab(NavigationItems, index, scrollOffset);
+    }
+}
