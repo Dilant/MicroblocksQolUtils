@@ -1,8 +1,5 @@
-using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
-using Monocle;
-using XnaMatrix = Microsoft.Xna.Framework.Matrix;
 
 namespace Celeste.Mod.MicroblocksQolUtils;
 
@@ -19,10 +16,6 @@ public static class SystemTtfFont {
     private const float BasePixelSize = 42f;
     private const float BaseLineHeight = 54f;
     private const int MaxCachedRuns = 512;
-    private const BindingFlags SpriteBatchFields = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static readonly FieldInfo SpriteBatchBeginCalledField = RequiredSpriteBatchField("beginCalled", "_beginCalled");
-    private static readonly FieldInfo SpriteBatchTransformMatrixField = RequiredSpriteBatchField(
-        "transformMatrix", "_transformMatrix");
     private static readonly Dictionary<TextRunKey, TextRunCacheEntry> Runs = [];
     private static readonly LinkedList<TextRunKey> RunLru = [];
     private static string loadedIdentity = "";
@@ -192,7 +185,7 @@ public static class SystemTtfFont {
 
     private static TextRun GetRun(string text, RasterContext context, UiFontWeight weight, Color color) {
         Prepare();
-        BaseColor baseColor = GetBaseColor(color);
+        RasterShared.BaseColor baseColor = RasterShared.GetBaseColor(color);
         TextRunKey key = new(text, context.PixelSize, context.LineHeightPixels, weight,
             baseColor.Red, baseColor.Green, baseColor.Blue);
         if (Runs.TryGetValue(key, out TextRunCacheEntry? cached)) {
@@ -219,7 +212,7 @@ public static class SystemTtfFont {
             baseColor.Green,
             baseColor.Blue
         );
-        Texture2D? texture = raster.Image is null ? null : CreateTexture(raster.Image);
+        Texture2D? texture = raster.Image is null ? null : RasterShared.CreateTexture(raster.Image);
         TextRun run = new(
             texture,
             new Vector2(raster.TextureOffsetX, raster.TextureOffsetY),
@@ -236,55 +229,9 @@ public static class SystemTtfFont {
         return run;
     }
 
-    private static Texture2D CreateTexture(PortableRasterImage image) {
-        Color[] colors = new Color[image.Width * image.Height];
-        for (int index = 0; index < colors.Length; index++) {
-            int source = index * 4;
-            colors[index] = new Color(
-                image.BgraPremultiplied[source + 2],
-                image.BgraPremultiplied[source + 1],
-                image.BgraPremultiplied[source],
-                image.BgraPremultiplied[source + 3]
-            );
-        }
-        Texture2D texture = new(Engine.Graphics.GraphicsDevice, image.Width, image.Height);
-        texture.SetData(colors);
-        return texture;
-    }
-
-    private static BaseColor GetBaseColor(Color color) {
-        if (color.A == 0) return new BaseColor(255, 255, 255);
-        return new BaseColor(
-            (byte)Math.Clamp((color.R * 255 + color.A / 2) / color.A, 0, 255),
-            (byte)Math.Clamp((color.G * 255 + color.A / 2) / color.A, 0, 255),
-            (byte)Math.Clamp((color.B * 255 + color.A / 2) / color.A, 0, 255)
-        );
-    }
-
     private static Color OpacityTint(Color color) {
         float opacity = color.A / 255f;
         return Color.White * opacity;
-    }
-
-    private static FieldInfo RequiredSpriteBatchField(params string[] names) {
-        Type type = typeof(SpriteBatch);
-        foreach (string name in names) {
-            FieldInfo? field = type.GetField(name, SpriteBatchFields);
-            if (field is not null) return field;
-        }
-        throw new MissingFieldException(type.FullName, string.Join(" or ", names));
-    }
-
-    private static XnaMatrix CurrentTransform() {
-        try {
-            SpriteBatch spriteBatch = Monocle.Draw.SpriteBatch;
-            if ((bool?)SpriteBatchBeginCalledField.GetValue(spriteBatch) == true
-                && SpriteBatchTransformMatrixField.GetValue(spriteBatch) is XnaMatrix transform)
-                return transform;
-        } catch {
-            // Fall through to the normal high-resolution UI transform.
-        }
-        return HiresRenderer.DrawToBuffer ? XnaMatrix.Identity : Engine.ScreenMatrix;
     }
 
     private readonly record struct FloatRect(float X, float Y, float Width, float Height) {
@@ -296,20 +243,12 @@ public static class SystemTtfFont {
     private readonly record struct RasterContext(
         int PixelSize,
         int LineHeightPixels,
-        Vector2 TextureScale,
-        XnaMatrix Transform,
-        XnaMatrix InverseTransform,
-        bool ScreenAligned
+        RasterShared.Projection Projection
     ) {
+        public Vector2 TextureScale => Projection.TextureScale;
+
         public static RasterContext Create(float scale) {
-            XnaMatrix transform = CurrentTransform();
-            bool screenAligned = MathF.Abs(transform.M12) < 0.0001f
-                && MathF.Abs(transform.M21) < 0.0001f
-                && MathF.Abs(transform.M11) > 0.0001f
-                && MathF.Abs(transform.M22) > 0.0001f;
-            Vector2 pixelsPerUnit = screenAligned
-                ? new Vector2(MathF.Abs(transform.M11), MathF.Abs(transform.M22))
-                : Vector2.One;
+            RasterShared.Projection projection = RasterShared.Projection.Create();
             float uiScale = HiDpiSupport.UiScale;
             float fontScale = Math.Clamp(
                 MicroblocksQolUtilsModule.Settings.FontScalePercent / 100f,
@@ -317,14 +256,12 @@ public static class SystemTtfFont {
                 1.6f
             );
             float effectiveScale = Math.Max(0.01f, scale) * fontScale;
-            Vector2 textureScale = new(1f / pixelsPerUnit.X, 1f / pixelsPerUnit.Y);
+            float pixelsPerUnitY = projection.PixelsPerUnit.Y;
             int pixelSize = Math.Max(8,
-                (int)MathF.Round(BasePixelSize * effectiveScale * pixelsPerUnit.Y * uiScale));
+                (int)MathF.Round(BasePixelSize * effectiveScale * pixelsPerUnitY * uiScale));
             int lineHeightPixels = Math.Max(1,
-                (int)MathF.Round(BaseLineHeight * effectiveScale * pixelsPerUnit.Y * uiScale));
-            XnaMatrix inverse = screenAligned ? XnaMatrix.Invert(transform) : XnaMatrix.Identity;
-            return new RasterContext(pixelSize, lineHeightPixels, textureScale,
-                transform, inverse, screenAligned);
+                (int)MathF.Round(BaseLineHeight * effectiveScale * pixelsPerUnitY * uiScale));
+            return new RasterContext(pixelSize, lineHeightPixels, projection);
         }
 
         public Vector2 ToLayout(Vector2 pixels) => pixels * TextureScale;
@@ -335,12 +272,7 @@ public static class SystemTtfFont {
             pixels.Height * TextureScale.Y
         );
 
-        public Vector2 SnapToPixel(Vector2 position) {
-            if (!ScreenAligned) return new Vector2(MathF.Round(position.X), MathF.Round(position.Y));
-            Vector2 pixel = Vector2.Transform(position, Transform);
-            pixel = new Vector2(MathF.Round(pixel.X), MathF.Round(pixel.Y));
-            return Vector2.Transform(pixel, InverseTransform);
-        }
+        public Vector2 SnapToPixel(Vector2 position) => Projection.SnapToPixel(position);
     }
 
     private readonly record struct TextRunKey(
@@ -352,8 +284,6 @@ public static class SystemTtfFont {
         byte Green,
         byte Blue
     );
-
-    private readonly record struct BaseColor(byte Red, byte Green, byte Blue);
 
     private sealed record TextRun(
         Texture2D? Texture,

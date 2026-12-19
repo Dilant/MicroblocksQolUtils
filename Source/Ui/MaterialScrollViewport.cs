@@ -67,17 +67,21 @@ internal sealed class MaterialScrollViewport : IDisposable {
         Effect? Effect,
         Matrix TransformMatrix
     ) {
-        private const BindingFlags InstanceFields = BindingFlags.Instance | BindingFlags.NonPublic;
-        private static readonly FieldInfo BeginCalledField = RequiredField("beginCalled", "_beginCalled");
-        private static readonly FieldInfo SortModeField = RequiredField("sortMode", "_sortMode");
-        private static readonly FieldInfo BlendStateField = RequiredField("blendState", "_blendState");
-        private static readonly FieldInfo SamplerStateField = RequiredField("samplerState", "_samplerState");
-        private static readonly FieldInfo DepthStencilStateField = RequiredField(
+        private static readonly FieldInfo BeginCalledField = RasterShared.SpriteBatchField(
+            "beginCalled", "_beginCalled");
+        private static readonly FieldInfo SortModeField = RasterShared.SpriteBatchField(
+            "sortMode", "_sortMode");
+        private static readonly FieldInfo BlendStateField = RasterShared.SpriteBatchField(
+            "blendState", "_blendState");
+        private static readonly FieldInfo SamplerStateField = RasterShared.SpriteBatchField(
+            "samplerState", "_samplerState");
+        private static readonly FieldInfo DepthStencilStateField = RasterShared.SpriteBatchField(
             "depthStencilState", "_depthStencilState");
-        private static readonly FieldInfo RasterizerStateField = RequiredField(
+        private static readonly FieldInfo RasterizerStateField = RasterShared.SpriteBatchField(
             "rasterizerState", "_rasterizerState");
-        private static readonly FieldInfo EffectField = RequiredField("customEffect", "_customEffect");
-        private static readonly FieldInfo TransformMatrixField = RequiredField(
+        private static readonly FieldInfo EffectField = RasterShared.SpriteBatchField(
+            "customEffect", "_customEffect");
+        private static readonly FieldInfo TransformMatrixField = RasterShared.SpriteBatchField(
             "transformMatrix", "_transformMatrix");
 
         public static SpriteBatchState Capture(SpriteBatch spriteBatch) {
@@ -103,15 +107,6 @@ internal sealed class MaterialScrollViewport : IDisposable {
             Effect,
             TransformMatrix
         );
-
-        private static FieldInfo RequiredField(params string[] names) {
-            Type type = typeof(SpriteBatch);
-            foreach (string name in names) {
-                FieldInfo? field = type.GetField(name, InstanceFields);
-                if (field is not null) return field;
-            }
-            throw new MissingFieldException(type.FullName, string.Join(" or ", names));
-        }
 
         private static T Read<T>(SpriteBatch spriteBatch, FieldInfo field) =>
             (T)(field.GetValue(spriteBatch)
