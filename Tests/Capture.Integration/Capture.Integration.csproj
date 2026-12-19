@@ -19,11 +19,17 @@
     <Compile Include="../../Source/Capture/FmodSfxTap.cs" Link="FmodSfxTap.cs"/>
     <Compile Include="../../Source/Capture/FmodCaptureClock.cs" Link="FmodCaptureClock.cs"/>
     <Compile Include="../../Source/Capture/AudioEventReplayRenderer.cs" Link="AudioEventReplayRenderer.cs"/>
+    <Compile Include="../../Source/Capture/AudioEventReplayRenderer.StreamWatch.cs" Link="AudioEventReplayRenderer.StreamWatch.cs"/>
+    <Compile Include="../../Source/Capture/AudioEventReplayRenderer.Banks.cs" Link="AudioEventReplayRenderer.Banks.cs"/>
+    <Compile Include="../../Source/Capture/AudioEventReplayRenderer.Mixer.cs" Link="AudioEventReplayRenderer.Mixer.cs"/>
     <Compile Include="../../Source/Capture/JournalLineReader.cs" Link="JournalLineReader.cs"/>
     <Compile Include="../../Source/Capture/AudioEventSource.cs" Link="AudioEventSource.cs"/>
     <Compile Include="../../Source/Capture/MusicEventReplayRenderer.cs" Link="MusicEventReplayRenderer.cs"/>
     <Compile Include="../../Source/Capture/SdlFrameSource.cs" Link="SdlFrameSource.cs"/><Compile Include="../../Source/Capture/PresentationClock.cs" Link="PresentationClock.cs"/>
     <Compile Include="../../Source/Capture/NativeCaptureBridge.cs" Link="NativeCaptureBridge.cs"/>
+    <Compile Include="../../Source/Capture/NativeCaptureBridge.PInvoke.cs" Link="NativeCaptureBridge.PInvoke.cs"/>
+    <Compile Include="../../Source/Capture/NativeCaptureBridge.Finalize.cs" Link="NativeCaptureBridge.Finalize.cs"/>
+    <Compile Include="../../Source/Capture/NativeCaptureSession.cs" Link="NativeCaptureSession.cs"/>
     <Compile Include="../../Source/Recorder/RecordingTimeline.cs" Link="RecordingTimeline.cs"/>
     <Compile Include="../../Source/Recorder/RecordingDeathAudio.cs" Link="RecordingDeathAudio.cs"/>
     <Compile Include="../../Source/Recorder/RecordingPauseAudio.cs" Link="RecordingPauseAudio.cs"/>
