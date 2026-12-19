@@ -1,5 +1,3 @@
-using Microsoft.Xna.Framework;
-
 namespace Celeste.Mod.MicroblocksQolUtils;
 
 /// <summary>Caret and selection geometry from glyph pen advances.</summary>

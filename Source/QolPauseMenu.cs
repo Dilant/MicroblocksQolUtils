@@ -1,5 +1,3 @@
-using Monocle;
-
 namespace Celeste.Mod.MicroblocksQolUtils;
 
 internal static class QolPauseMenu {

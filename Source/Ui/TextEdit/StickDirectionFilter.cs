@@ -1,5 +1,3 @@
-using System;
-
 namespace Celeste.Mod.MicroblocksQolUtils;
 
 /// <summary>Eight-way stick direction plus neutral; screen coordinates (right, down).</summary>

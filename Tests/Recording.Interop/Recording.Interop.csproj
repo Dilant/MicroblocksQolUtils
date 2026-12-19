@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><LangVersion>latest</LangVersion>
-    <CelesteRoot Condition="'$(CelesteRoot)' == ''">C:/SteamLibrary/steamapps/common/Celeste</CelesteRoot>
+    <CelesteRoot Condition="'$(CelesteRoot)' == ''">$(CELESTE_ROOT)</CelesteRoot>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Source/MicroblocksQolUtils.csproj" />

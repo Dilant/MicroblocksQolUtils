@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using Celeste.Mod.MicroblocksQolUtils;
 using MonoMod.RuntimeDetour;
 
 namespace Microsoft.Xna.Framework {

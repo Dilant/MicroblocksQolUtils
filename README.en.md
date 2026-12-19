@@ -316,8 +316,8 @@ release.
 
 - MiaoNet, CollabUtils2, and SpeedrunTool are optional runtime bridges.
 - Material Symbols are embedded in the repository.
-- Source/CaptureSource.cs and CaptureSubscription.cs own shared acquisition and isolated subscriptions.
-- Source/SdlFrameSource.cs and Native/src/sdl_readback.rs implement SDL hooks and PBO readback.
+- Source/Capture/CaptureSource.cs and CaptureSubscription.cs own shared acquisition and isolated subscriptions.
+- Source/Capture/SdlFrameSource.cs and Native/src/sdl_readback.rs implement SDL hooks and PBO readback.
 - Tests/Capture and Capture.Integration exercise subscriptions, clocks, and real SDL/FMOD encoding.
 
 ### Automatic recording rules

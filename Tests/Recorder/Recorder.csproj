@@ -1,16 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><LangVersion>latest</LangVersion></PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../Source/CapturePresentationGate.cs" Link="CapturePresentationGate.cs" />
-    <Compile Include="../../Source/AutoRecorder.cs" Link="AutoRecorder.cs" />
-    <Compile Include="../../Source/PlayerLifecycle.cs" Link="PlayerLifecycle.cs" />
-    <Compile Include="../../Source/RecordingSessionState.cs" Link="RecordingSessionState.cs" />
-    <Compile Include="../../Source/RecordingTimeline.cs" Link="RecordingTimeline.cs" />
-    <Compile Include="../../Source/RecordingLibrary.cs" Link="RecordingLibrary.cs" />
-    <Compile Include="../../Source/RecordingPending.cs" Link="RecordingPending.cs" />
-    <Compile Include="../../Source/RecordingFreezeMarkers.cs" Link="RecordingFreezeMarkers.cs" />
-    <Compile Include="../../Source/JournalLineReader.cs" Link="JournalLineReader.cs" />
-    <Compile Include="../../Source/MusicEventReplayRenderer.cs" Link="MusicEventReplayRenderer.cs" />
-    <Compile Include="../../Source/MusicTrackIds.cs" Link="MusicTrackIds.cs" />
+    <Compile Include="../../Source/Capture/CapturePresentationGate.cs" Link="CapturePresentationGate.cs" />
+    <Compile Include="../../Source/Recorder/AutoRecorder.cs" Link="AutoRecorder.cs" />
+    <Compile Include="../../Source/Recorder/PlayerLifecycle.cs" Link="PlayerLifecycle.cs" />
+    <Compile Include="../../Source/Recorder/RecordingSessionState.cs" Link="RecordingSessionState.cs" />
+    <Compile Include="../../Source/Recorder/RecordingTimeline.cs" Link="RecordingTimeline.cs" />
+    <Compile Include="../../Source/Recorder/RecordingLibrary.cs" Link="RecordingLibrary.cs" />
+    <Compile Include="../../Source/Recorder/RecordingPending.cs" Link="RecordingPending.cs" />
+    <Compile Include="../../Source/Recorder/RecordingFreezeMarkers.cs" Link="RecordingFreezeMarkers.cs" />
+    <Compile Include="../../Source/Capture/JournalLineReader.cs" Link="JournalLineReader.cs" />
+    <Compile Include="../../Source/Capture/MusicEventReplayRenderer.cs" Link="MusicEventReplayRenderer.cs" />
+    <Compile Include="../../Source/Capture/MusicTrackIds.cs" Link="MusicTrackIds.cs" />
   </ItemGroup>
 </Project>

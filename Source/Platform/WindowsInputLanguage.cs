@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
-using Microsoft.Xna.Framework.Input;
 
 namespace Celeste.Mod.MicroblocksQolUtils;
 

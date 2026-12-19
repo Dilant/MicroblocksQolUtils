@@ -267,6 +267,6 @@ master 的每个提交会更新 nightly 预发布，v* 标签会发布相同的�
 
 - MiaoNet、CollabUtils2、SpeedrunTool：运行时可选，使用反射或桥接接口。
 - Material Symbols：仓库内嵌图标资源。
-- Source/CaptureSource.cs / CaptureSubscription.cs：共享采集和可取消、隔离的回调。
-- Source/SdlFrameSource.cs / Native/src/sdl_readback.rs：SDL native hook 与 PBO 异步读回。
+- Source/Capture/CaptureSource.cs / CaptureSubscription.cs：共享采集和可取消、隔离的回调。
+- Source/Capture/SdlFrameSource.cs / Native/src/sdl_readback.rs：SDL native hook 与 PBO 异步读回。
 - Tests/Capture / Capture.Integration：回调/时钟测试及真实 SDL、FMOD、编码集成测试。
