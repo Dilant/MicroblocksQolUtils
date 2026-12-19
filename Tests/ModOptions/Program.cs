@@ -1,4 +1,5 @@
 using System.Reflection;
+using Celeste;
 using Celeste.Mod.MicroblocksQolUtils;
 
 int assertions = 0;
@@ -331,6 +332,60 @@ Check(direction.Update(centered.x, centered.y) == StickDirection.Neutral,
     "released past the dwell returns to neutral");
 
 Console.WriteLine($"Text editing tests passed ({assertions} assertions)");
+
+// --- UiText: dialog lookup fallbacks and placeholder-preserving format ---
+int uiTextAssertions = 0;
+void CheckUiText(bool condition, string message) {
+    uiTextAssertions++;
+    if (!condition) throw new Exception(message);
+}
+
+Dialog.Raw["UITEXT_TEST_PLAIN"] = "章节选择";
+Dialog.Cleaned["UITEXT_TEST_PLAIN"] = "章节选择";
+CheckUiText(UiText.Get("UITEXT_TEST_PLAIN", "章节") == "章节选择",
+    "Get returns the cleaned dialog text when the key exists");
+
+Dialog.Raw["UITEXT_TEST_FORMAT"] = "已绑定 {0} 项";
+Dialog.Cleaned["UITEXT_TEST_FORMAT"] = "已绑定 1 项";
+CheckUiText(UiText.Format("UITEXT_TEST_FORMAT", "未绑定") == "已绑定 {0} 项",
+    "Format keeps the {0} placeholder from the raw dialog text");
+
+CheckUiText(UiText.Get("UITEXT_TEST_MISSING", "回退") == "回退",
+    "Get falls back when the key is missing");
+CheckUiText(UiText.Format("UITEXT_TEST_MISSING", "回退") == "回退",
+    "Format falls back when the key is missing");
+
+Dialog.Cleaned["UITEXT_TEST_ECHO"] = "UITEXT_TEST_ECHO";
+CheckUiText(UiText.Get("UITEXT_TEST_ECHO", "回退") == "回退",
+    "Get falls back when the cleaned value is the key itself");
+
+Dialog.Cleaned["UITEXT_TEST_BLANK"] = "  ";
+CheckUiText(UiText.Get("UITEXT_TEST_BLANK", "回退") == "回退",
+    "Get falls back when the cleaned value is blank");
+
+Dialog.Raw["UITEXT_TEST_ECHO"] = "UITEXT_TEST_ECHO";
+CheckUiText(UiText.Format("UITEXT_TEST_ECHO", "回退") == "回退",
+    "Format falls back when the raw value is the key itself");
+
+Dialog.Raw["UITEXT_TEST_BLANK"] = "   ";
+CheckUiText(UiText.Format("UITEXT_TEST_BLANK", "回退") == "回退",
+    "Format falls back when the raw value is blank");
+
+string? missingKey = null;
+CheckUiText(UiText.Get(missingKey, "回退") == "回退",
+    "Get falls back for a null key");
+CheckUiText(UiText.Format(missingKey, "回退") == "回退",
+    "Format falls back for a null key");
+CheckUiText(UiText.Get("", "回退") == "回退",
+    "Get falls back for an empty key");
+CheckUiText(UiText.Format("", "回退") == "回退",
+    "Format falls back for an empty key");
+CheckUiText(UiText.Get("  ", "回退") == "回退",
+    "Get falls back for a blank key");
+CheckUiText(UiText.Format("  ", "回退") == "回退",
+    "Format falls back for a blank key");
+
+Console.WriteLine($"UiText tests passed ({uiTextAssertions} assertions)");
 
 enum TestMode {
     Off,

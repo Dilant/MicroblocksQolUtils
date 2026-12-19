@@ -13,5 +13,6 @@
     <Compile Include="../../Source/Ui/TextEdit/TextKeyRepeat.cs" Link="TextKeyRepeat.cs" />
     <Compile Include="../../Source/Ui/TextEdit/StickDirectionFilter.cs" Link="StickDirectionFilter.cs" />
     <Compile Include="../../Source/Ui/TextEdit/TextCaretBlink.cs" Link="TextCaretBlink.cs" />
+    <Compile Include="../../Source/Ui/UiText.cs" Link="UiText.cs" />
   </ItemGroup>
 </Project>

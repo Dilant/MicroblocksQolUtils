@@ -1,3 +1,4 @@
+using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
 using Monocle;
 
@@ -40,6 +41,18 @@ internal static class MaterialTextInputFocus {
         // Enter/Escape (or a captured hotkey) from leaking to another mod as focus is handed back.
         if (focusedOwner is null && suppressKeyboard && rawCurrentState.GetPressedKeys().Length == 0)
             suppressKeyboard = false;
+    }
+
+    /// <summary>Moves the native text-input candidate window to the on-screen field rectangle.</summary>
+    public static void SetTextInputRectangle(MaterialRect rect) {
+        float xScale = Engine.ViewWidth / 1920f;
+        float yScale = Engine.ViewHeight / 1080f;
+        TextInputEXT.SetInputRectangle(new Rectangle(
+            (int)(rect.X * xScale),
+            (int)(rect.Y * yScale),
+            Math.Max(1, (int)(rect.Width * xScale)),
+            Math.Max(1, (int)(rect.Height * yScale))
+        ));
     }
 
     public static void Focus(object owner) {

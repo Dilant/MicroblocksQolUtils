@@ -323,12 +323,12 @@ internal sealed partial class TextEntryOverlay {
     private Key ShiftKey() => new(upper ? "⇩" : "⇧", '\0', KeyAction.Shift, Weight: 1.55f);
 
     private Key[] BottomRow() => [
-        new Key(UiText("microblocks_qol_text_entry_cancel", "Cancel"), '\0', KeyAction.Cancel),
+        new Key(UiText.Get("microblocks_qol_text_entry_cancel", "Cancel"), '\0', KeyAction.Cancel),
         new Key(page == Page.Letters ? "123" : "ABC", '\0', KeyAction.ToggleSecondary),
         new Key(",", ',', KeyAction.Character),
-        new Key(UiText("microblocks_qol_text_entry_space", "Space"), '\0', KeyAction.Space),
+        new Key(UiText.Get("microblocks_qol_text_entry_space", "Space"), '\0', KeyAction.Space),
         new Key(".", '.', KeyAction.Character),
-        new Key(UiText("microblocks_qol_text_entry_accept", "Accept"), '\0', KeyAction.Accept)
+        new Key(UiText.Get("microblocks_qol_text_entry_accept", "Accept"), '\0', KeyAction.Accept)
     ];
 
     private Key BackspaceKey() => new("←", '\0', KeyAction.Backspace, Weight: 1.55f);

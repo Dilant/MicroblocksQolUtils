@@ -19,10 +19,6 @@ internal sealed partial class QolSettingsOverlay {
         return unit == 0 ? $"{value:0} {units[unit]}" : $"{value:0.#} {units[unit]}";
     }
 
-    /// <summary>Dialog text when the key exists, otherwise the built-in fallback.</summary>
-    private static string Localized(string key, string fallback) =>
-        Dialog.Has(key) ? Dialog.Clean(key) : fallback;
-
     private static string FormatEnum<T>(T value) where T : struct, Enum => value switch {
         MiniMapShape.Circle => "圆形",
         MiniMapShape.Square => "方形",
@@ -49,9 +45,9 @@ internal sealed partial class QolSettingsOverlay {
         RecordingPolicy.GoldenRunsOnly => "仅金草莓",
         // Localised: both locale files carry the option names, and the Chinese
         // literal stays as the fallback when a language does not.
-        BgmRecordingMode.CaptureGameMix => Localized("modoptions_microblocksqolutils_bgmmode_live",
+        BgmRecordingMode.CaptureGameMix => UiText.Get("modoptions_microblocksqolutils_bgmmode_live",
             "保留游戏现场"),
-        BgmRecordingMode.SfxOnlyWithPostMix => Localized("modoptions_microblocksqolutils_bgmmode_seamless",
+        BgmRecordingMode.SfxOnlyWithPostMix => UiText.Get("modoptions_microblocksqolutils_bgmmode_seamless",
             "自动无缝拼接"),
         CollisionBoxDisplayMode.Hidden => "不显示碰撞箱",
         CollisionBoxDisplayMode.Visible => "显示碰撞箱",

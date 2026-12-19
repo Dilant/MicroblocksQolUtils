@@ -8,9 +8,9 @@ public sealed partial class MaterialModOptions {
     private void RenderTabs(ModOptionsLayout layout, MaterialPalette palette, float alpha) {
         MaterialSplitPageChrome.RenderNavigationSurface(layout.Navigation, palette, alpha);
         RenderSearchBox(layout.TabSearch, tabSearch, searchTarget == SearchTarget.Tabs,
-            UiText("microblocks_qol_modoptions_search_tabs", "搜索模组…"), "mod-options.search.tabs",
+            UiText.Get("microblocks_qol_modoptions_search_tabs", "搜索模组…"), "mod-options.search.tabs",
             palette, alpha);
-        MaterialUiKit.Text(UiText("microblocks_qol_modoptions_mods", "模组与分类"),
+        MaterialUiKit.Text(UiText.Get("microblocks_qol_modoptions_mods", "模组与分类"),
             new Vector2(layout.NavigationItems.X + 8f, layout.Navigation.Y + 91f),
             new Vector2(0f, 0.5f), MaterialTextRole.Label, palette.Primary, alpha,
             scaleOverride: 0.26f);
@@ -47,7 +47,7 @@ public sealed partial class MaterialModOptions {
                 }
             }
             if (visibleTabs.Count == 0) {
-                MaterialUiKit.Text(UiText("microblocks_qol_modoptions_no_tabs", "没有匹配的模组"),
+                MaterialUiKit.Text(UiText.Get("microblocks_qol_modoptions_no_tabs", "没有匹配的模组"),
                     layout.NavigationItems.Center, new Vector2(0.5f), MaterialTextRole.Caption,
                     palette.OnSurfaceVariant, alpha, scaleOverride: 0.29f);
             }
@@ -66,7 +66,7 @@ public sealed partial class MaterialModOptions {
                 palette, selected: false, alpha);
         }
         RenderSearchBox(layout.SettingSearch, settingSearch, searchTarget == SearchTarget.Settings,
-            UiText("microblocks_qol_modoptions_search_settings", "搜索当前设置…"),
+            UiText.Get("microblocks_qol_modoptions_search_settings", "搜索当前设置…"),
             "mod-options.search.settings", palette, alpha);
 
         menu!.Alpha = alpha;
@@ -122,10 +122,10 @@ public sealed partial class MaterialModOptions {
             }
             if (!renderedAny) {
                 string empty = FilteredTabIndices().Count == 0
-                    ? UiText("microblocks_qol_modoptions_no_tabs", "没有匹配的模组")
+                    ? UiText.Get("microblocks_qol_modoptions_no_tabs", "没有匹配的模组")
                     : string.IsNullOrWhiteSpace(settingSearch.Text)
-                    ? UiText("microblocks_qol_modoptions_empty", "没有可用设置")
-                    : UiText("microblocks_qol_modoptions_no_settings", "没有匹配的设置");
+                    ? UiText.Get("microblocks_qol_modoptions_empty", "没有可用设置")
+                    : UiText.Get("microblocks_qol_modoptions_no_settings", "没有匹配的设置");
                 MaterialUiKit.Text(empty,
                     layout.Rows.Center, new Vector2(0.5f), MaterialTextRole.Body,
                     palette.OnSurfaceVariant, alpha, scaleOverride: 0.36f);
@@ -189,7 +189,7 @@ public sealed partial class MaterialModOptions {
             MaterialRect action = ActionControlRect(rect);
             RenderItemLabel(button.Label, rect, action.X - rect.X - 62f, labelColor, alpha,
                 hasDescription);
-            RenderActionControl(action, UiText("microblocks_qol_modoptions_open", "打开"),
+            RenderActionControl(action, UiText.Get("microblocks_qol_modoptions_open", "打开"),
                 palette, alpha, enabled);
             return true;
         }
@@ -198,8 +198,8 @@ public sealed partial class MaterialModOptions {
             RenderItemLabel(setting.Label, rect, action.X - rect.X - 62f, labelColor, alpha,
                 hasDescription);
             string value = setting.Values.Count == 0
-                ? UiText("microblocks_qol_modoptions_unbound", "未绑定")
-                : string.Format(UiTextFormat("microblocks_qol_modoptions_bound", "已绑定 {0} 项"), setting.Values.Count);
+                ? UiText.Get("microblocks_qol_modoptions_unbound", "未绑定")
+                : string.Format(UiText.Format("microblocks_qol_modoptions_bound", "已绑定 {0} 项"), setting.Values.Count);
             RenderActionControl(action, value, palette, alpha, enabled);
             return true;
         }
@@ -208,8 +208,8 @@ public sealed partial class MaterialModOptions {
             RenderItemLabel(label, rect, action.X - rect.X - 62f, labelColor, alpha,
                 hasDescription);
             RenderActionControl(action, compositePopupItem == item
-                    ? UiText("microblocks_qol_modoptions_active", "弹窗中")
-                    : UiText("microblocks_qol_modoptions_open", "打开"),
+                    ? UiText.Get("microblocks_qol_modoptions_active", "弹窗中")
+                    : UiText.Get("microblocks_qol_modoptions_open", "打开"),
                 palette, alpha, enabled);
             return true;
         }
@@ -355,7 +355,7 @@ public sealed partial class MaterialModOptions {
                 MaterialUi.Line(new Vector2(caretX, control.Y + 8f),
                     new Vector2(caretX, control.Bottom - 8f), 2f, palette.Primary);
             }
-            SetTextInputRectangle(control);
+            MaterialTextInputFocus.SetTextInputRectangle(control);
         } else {
             shown = setting.Value();
             empty = shown.Length == 0;
@@ -365,7 +365,7 @@ public sealed partial class MaterialModOptions {
         }
         // Draw by advance so leading and trailing spaces keep their width.
         SystemTtfFont.DrawAdvance(MaterialTextUtil.Ellipsize(
-                empty ? UiText("microblocks_qol_modoptions_text_placeholder", "点击输入") : shown,
+                empty ? UiText.Get("microblocks_qol_modoptions_text_placeholder", "点击输入") : shown,
                 textWidth, 0.27f, UiFontWeight.Bold, byAdvance: true),
             new Vector2(control.X + 15f, control.Center.Y), new Vector2(0f, 0.5f), 0.27f,
             (enabled ? textColor : textColor * 0.45f) * alpha, UiFontWeight.Bold);
@@ -451,7 +451,7 @@ public sealed partial class MaterialModOptions {
                 2f, palette.Primary * alpha);
         }
         if (!focused) return;
-        SetTextInputRectangle(rect);
+        MaterialTextInputFocus.SetTextInputRectangle(rect);
     }
 
     /// <summary>
@@ -536,7 +536,7 @@ public sealed partial class MaterialModOptions {
             palette.Primary, alpha, filled: true);
         string title = TryGetLabel(item, out string label)
             ? MaterialTextUtil.Ellipsize(label, popup.Width - 240f, 0.40f, UiFontWeight.Bold)
-            : UiText("microblocks_qol_modoptions_open", "打开");
+            : UiText.Get("microblocks_qol_modoptions_open", "打开");
         MaterialUiKit.Text(title, new Vector2(popup.X + 78f, popup.Y + 43f), new Vector2(0f, 0.5f),
             MaterialTextRole.Title, palette.OnSurface, alpha, scaleOverride: 0.40f);
         MaterialUi.RoundedRect(close.X, close.Y, close.Width, close.Height, close.Height / 2f,
@@ -583,7 +583,7 @@ public sealed partial class MaterialModOptions {
             MaterialUi.RoundedRect(body.Right + 8f, y, 5f, thumbHeight, 2.5f,
                 palette.Primary * (0.82f * alpha));
         }
-        MaterialUiKit.Text(UiText("microblocks_qol_modoptions_popup_help", "方向键操作  ·  Esc 返回"),
+        MaterialUiKit.Text(UiText.Get("microblocks_qol_modoptions_popup_help", "方向键操作  ·  Esc 返回"),
             new Vector2(popup.Right - 88f, popup.Bottom - 24f), new Vector2(1f, 0.5f),
             MaterialTextRole.Caption, palette.OnSurfaceVariant, alpha, scaleOverride: 0.25f);
     }

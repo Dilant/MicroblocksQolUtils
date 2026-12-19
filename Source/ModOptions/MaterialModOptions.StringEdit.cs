@@ -1,6 +1,5 @@
 using Celeste.Mod.Core;
 using Celeste.Mod.UI;
-using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
 using Monocle;
 
@@ -165,9 +164,9 @@ public sealed partial class MaterialModOptions {
     /// <summary>The localized error line, or null when valid.</summary>
     private string? InlineErrorMessage() => inlineError switch {
         { Kind: TextEditErrorKind.TooShort } error => string.Format(
-            UiTextFormat("microblocks_qol_modoptions_error_min_length", "至少需要 {0} 个字符"),
+            UiText.Format("microblocks_qol_modoptions_error_min_length", "至少需要 {0} 个字符"),
             error.MinLength),
-        { Kind: TextEditErrorKind.SaveFailed } => UiText("microblocks_qol_modoptions_error_save", "保存失败"),
+        { Kind: TextEditErrorKind.SaveFailed } => UiText.Get("microblocks_qol_modoptions_error_save", "保存失败"),
         _ => null
     };
 
@@ -201,17 +200,6 @@ public sealed partial class MaterialModOptions {
         TextInput.OnInput -= OnInlineInput;
         TextInputEXT.TextEditing -= OnInlineEditing;
         MaterialTextInputFocus.Blur(this);
-    }
-
-    private static void SetTextInputRectangle(MaterialRect rect) {
-        float xScale = Engine.ViewWidth / ScreenWidth;
-        float yScale = Engine.ViewHeight / ScreenHeight;
-        TextInputEXT.SetInputRectangle(new Rectangle(
-            (int)(rect.X * xScale),
-            (int)(rect.Y * yScale),
-            Math.Max(1, (int)(rect.Width * xScale)),
-            Math.Max(1, (int)(rect.Height * yScale))
-        ));
     }
 
     private void OpenTextEntry(StringSettingEntry setting) {

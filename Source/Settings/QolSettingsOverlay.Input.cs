@@ -540,15 +540,4 @@ internal sealed partial class QolSettingsOverlay {
 
     private static int DropdownVisibleCount(SettingRow row) =>
         Math.Min(DropdownMaxVisibleItems, row.Options?.Count ?? 0);
-
-    private static void SetTextInputRectangle(MaterialRect rect) {
-        float xScale = Engine.ViewWidth / ScreenWidth;
-        float yScale = Engine.ViewHeight / ScreenHeight;
-        TextInputEXT.SetInputRectangle(new Rectangle(
-            (int)(rect.X * xScale),
-            (int)(rect.Y * yScale),
-            Math.Max(1, (int)(rect.Width * xScale)),
-            Math.Max(1, (int)(rect.Height * yScale))
-        ));
-    }
 }

@@ -11,7 +11,7 @@ public sealed partial class MaterialChapterSelect {
         float alpha
     ) {
         MaterialSplitPageChrome.RenderNavigationSurface(layout.Sidebar, palette, alpha);
-        MaterialUiKit.Text(UiText("microblocks_qol_chapter_level_sets", "地图集"),
+        MaterialUiKit.Text(UiText.Get("microblocks_qol_chapter_level_sets", "地图集"),
             new Vector2(layout.SidebarItems.X + 8f,
                 layout.Sidebar.Y + ChapterLayout.SidebarHeaderHeight / 2f),
             new Vector2(0f, 0.5f), MaterialTextRole.Label, palette.Primary, alpha,
@@ -58,8 +58,8 @@ public sealed partial class MaterialChapterSelect {
             }
             if (entries.Count == 0 && sections.Count == 0) {
                 string emptyText = levelSets.Count > 0 && levelSets[selectedLevelSet].Id == RecentGroupId
-                    ? UiText("microblocks_qol_chapter_recent_empty", "还没有最近游玩的章节")
-                    : UiText("microblocks_qol_chapter_empty", "这个地图集中没有可选章节");
+                    ? UiText.Get("microblocks_qol_chapter_recent_empty", "还没有最近游玩的章节")
+                    : UiText.Get("microblocks_qol_chapter_empty", "这个地图集中没有可选章节");
                 SystemTtfFont.DrawVisual(emptyText,
                     layout.Cards.Center, new Vector2(0.5f), 0.56f, palette.OnSurfaceVariant * alpha);
             }
@@ -92,7 +92,7 @@ public sealed partial class MaterialChapterSelect {
         }
 
         string count = section.TotalMapCount + " "
-            + UiText("microblocks_qol_chapter_group_maps", "张地图");
+            + UiText.Get("microblocks_qol_chapter_group_maps", "张地图");
         float countWidth = SystemTtfFont.MeasureVisible(count, 0.29f).X;
         float titleWidth = Math.Max(0f, header.Width - countWidth - 128f);
         SystemTtfFont.DrawVisual(MaterialTextUtil.Ellipsize(
@@ -155,8 +155,8 @@ public sealed partial class MaterialChapterSelect {
         const float bottomRowHeight = 32f;
         float bottomRowY = card.Bottom - 48f;
         string state = mode is null
-            ? UiText("microblocks_qol_chapter_never_entered", "尚未游玩")
-            : UiText(mode.Completed ? "microblocks_qol_chapter_cleared" : "microblocks_qol_chapter_uncleared",
+            ? UiText.Get("microblocks_qol_chapter_never_entered", "尚未游玩")
+            : UiText.Get(mode.Completed ? "microblocks_qol_chapter_cleared" : "microblocks_qol_chapter_uncleared",
                 mode.Completed ? "已完成" : "进行中");
         RenderStatusPill(state, mode, new MaterialRect(content.X, bottomRowY, 86f, bottomRowHeight),
             palette, alpha);
@@ -183,7 +183,7 @@ public sealed partial class MaterialChapterSelect {
             palette with { SurfaceHigh = palette.SurfaceHigh * 0.82f }, alpha);
         MaterialRect content = layout.Details.Inset(22f, 14f);
         if (selected is null) {
-            SystemTtfFont.DrawVisual(UiText("microblocks_qol_chapter_no_available", "没有可用章节"),
+            SystemTtfFont.DrawVisual(UiText.Get("microblocks_qol_chapter_no_available", "没有可用章节"),
                 content.Center, new Vector2(0.5f), 0.38f, palette.OnSurfaceVariant * alpha);
             return;
         }
@@ -197,7 +197,7 @@ public sealed partial class MaterialChapterSelect {
             new Vector2(content.X, content.Y + 34f), Vector2.Zero, 0.27f,
             palette.OnSurfaceVariant * alpha);
         if (selected.Author.Length > 0) {
-            string author = string.Format(UiTextFormat("microblocks_qol_chapter_author", "作者：{0}"), selected.Author);
+            string author = string.Format(UiText.Format("microblocks_qol_chapter_author", "作者：{0}"), selected.Author);
             SystemTtfFont.DrawVisual(MaterialTextUtil.Ellipsize(author, identityWidth, 0.27f),
                 new Vector2(content.X, content.Y + 64f), Vector2.Zero, 0.27f,
                 palette.Primary * alpha, weight: UiFontWeight.Bold);
@@ -217,7 +217,7 @@ public sealed partial class MaterialChapterSelect {
         }
         string description = selected.Description.Length > 0
             ? selected.Description
-            : UiText("microblocks_qol_chapter_no_description", "此地图没有提供描述");
+            : UiText.Get("microblocks_qol_chapter_no_description", "此地图没有提供描述");
         int maxLines = descriptionY > metadata.Y + MetadataTagHeight ? 2 : 3;
         List<string> lines = WrapText(description, metadata.Width, 0.25f, maxLines);
         for (int index = 0; index < lines.Count; index++) {
@@ -303,7 +303,7 @@ public sealed partial class MaterialChapterSelect {
         float alpha
     ) {
         string detail = selected is null
-            ? UiText("microblocks_qol_chapter_no_available", "没有可用章节")
+            ? UiText.Get("microblocks_qol_chapter_no_available", "没有可用章节")
             : selected.Sid;
         string shownDetail = MaterialTextUtil.Ellipsize(
             detail, layout.Footer.Width, 0.31f);

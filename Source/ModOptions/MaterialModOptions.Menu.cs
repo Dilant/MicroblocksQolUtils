@@ -46,13 +46,13 @@ public sealed partial class MaterialModOptions {
 
         if (leading.Any(item => naturalVisibility.GetValueOrDefault(item))) {
             sourceTabs.Insert(0, new ModTab("__status",
-                UiText("microblocks_qol_modoptions_status", "状态"), "", leading, pinnable: false));
+                UiText.Get("microblocks_qol_modoptions_status", "状态"), "", leading, pinnable: false));
         } else {
             foreach (TextMenu.Item item in leading) naturalVisibility[item] = false;
         }
         if (sourceTabs.Count == 0) {
             sourceTabs.Add(new ModTab("__empty",
-                UiText("microblocks_qol_modoptions_empty", "没有可用设置"), "", [], pinnable: false));
+                UiText.Get("microblocks_qol_modoptions_empty", "没有可用设置"), "", [], pinnable: false));
         }
         IndexStringSettings();
         IndexSourceItems();
@@ -80,8 +80,7 @@ public sealed partial class MaterialModOptions {
 
                 string name = property.GetCustomAttribute<SettingNameAttribute>()?.Name
                     ?? $"{dialogPrefix}{property.Name.ToLowerInvariant()}";
-                name = (Dialog.Has(name) ? Dialog.Clean(name) : null)
-                    ?? SpacedPascalCase(property.Name);
+                name = UiText.Get(name, SpacedPascalCase(property.Name));
 
                 TextMenu.Button? button = buttons.FirstOrDefault(candidate =>
                     !stringSettings.ContainsKey(candidate)
@@ -231,7 +230,7 @@ public sealed partial class MaterialModOptions {
             .ToList();
         if (favorites.Count > 0) {
             tabs.Add(new ModTab("__favorites",
-                UiText("microblocks_qol_modoptions_favorites", "收藏的选项"), "", favorites,
+                UiText.Get("microblocks_qol_modoptions_favorites", "收藏的选项"), "", favorites,
                 pinnable: false));
         }
         tabs.AddRange(sourceTabs.Where(IsPinned));

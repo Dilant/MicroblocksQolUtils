@@ -154,13 +154,13 @@ public sealed partial class MaterialChapterSelect : Oui, IMaterialAcrylicPage {
         ChapterLayout layout = ChapterLayout.Create(1f - eased);
 
         MaterialSplitPageChrome.RenderHeader(layout.Header, "map",
-            UiText("microblocks_qol_chapter_title", "选择章节"), palette, eased);
+            UiText.Get("microblocks_qol_chapter_title", "选择章节"), palette, eased);
         RenderSearchBox(palette, layout, eased);
 
         RenderLevelSets(palette, layout, eased);
         MaterialSplitPageChrome.RenderContentSurface(layout.Content, palette, eased);
         string levelSetTitle = levelSets.Count == 0
-            ? UiText("microblocks_qol_chapter_level_sets", "地图集")
+            ? UiText.Get("microblocks_qol_chapter_level_sets", "地图集")
             : levelSets[Math.Clamp(selectedLevelSet, 0, levelSets.Count - 1)].Title;
         MaterialSplitPageChrome.RenderContentHeading(layout.ContentHeader, "folder_open",
             levelSetTitle, layout.ContentHeader.Width - 56f, palette.Primary, palette, eased);

@@ -419,10 +419,10 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
         Draw.Rect(0f, 0f, ScreenWidth, ScreenHeight, palette.Scrim * (0.90f * alpha));
 
         MaterialSplitPageChrome.RenderHeader(layout.Header, "extension",
-            UiText("microblocks_qol_modoptions_title", "模组设置"), palette, alpha);
+            UiText.Get("microblocks_qol_modoptions_title", "模组设置"), palette, alpha);
         int shownTabs = FilteredTabIndices().Count;
         string tabCount = shownTabs == tabs.Count ? tabs.Count.ToString() : $"{shownTabs}/{tabs.Count}";
-        MaterialUiKit.Text($"{tabCount} {UiText("microblocks_qol_modoptions_tabs", "个分类")}",
+        MaterialUiKit.Text($"{tabCount} {UiText.Get("microblocks_qol_modoptions_tabs", "个分类")}",
             new Vector2(layout.Header.Right, layout.Header.Center.Y), new Vector2(1f, 0.5f),
             MaterialTextRole.Caption, palette.OnSurfaceVariant, alpha, scaleOverride: 0.29f);
 
@@ -504,28 +504,6 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
 
     private static IEnumerator EmptyRoutine() {
         yield break;
-    }
-
-    private static string UiText(string key, string fallback) {
-        string value = Dialog.Clean(key);
-        return string.IsNullOrWhiteSpace(value)
-               || value == key
-               || value == $"{{{key}}}"
-            ? fallback
-            : value;
-    }
-
-    /// <summary>
-    /// Dialog lookup that preserves <c>{0}</c> placeholders;
-    /// <see cref="Dialog.Clean"/> strips them.
-    /// </summary>
-    private static string UiTextFormat(string key, string fallback) {
-        string value = Dialog.Has(key) ? Dialog.Get(key) : "";
-        return string.IsNullOrWhiteSpace(value)
-               || value == key
-               || value == $"[{key}]"
-            ? fallback
-            : value;
     }
 
     private delegate IEnumerator GotoRoutineOrig(Overworld self, Oui next);

@@ -11,7 +11,7 @@ internal sealed partial class TextEntryOverlay {
         MaterialUi.RoundedOutline(panel.X, panel.Y, panel.Width, panel.Height, 30f, 1f,
             palette.Outline * 0.8f);
 
-        MaterialUiKit.Text($"{UiText("microblocks_qol_text_entry_title", "Edit")} · {title}",
+        MaterialUiKit.Text($"{UiText.Get("microblocks_qol_text_entry_title", "Edit")} · {title}",
             new Vector2(panel.X + PanelInset, panel.Y + 30f),
             Vector2.Zero, MaterialTextRole.Section, palette.OnSurface, 1f, scaleOverride: 0.57f);
         MaterialUiKit.Text(PageHint(),
@@ -47,7 +47,7 @@ internal sealed partial class TextEntryOverlay {
         Color color = empty ? palette.OnSurfaceVariant * 0.7f : palette.OnSurface;
         // Pen-aligned draw keeps leading spaces from shifting the run.
         SystemTtfFont.DrawAdvance(
-            empty ? UiText("microblocks_qol_text_entry_placeholder", "Enter text…") : shown,
+            empty ? UiText.Get("microblocks_qol_text_entry_placeholder", "Enter text…") : shown,
             new Vector2(field.X + 24f, field.Center.Y), new Vector2(0f, 0.5f), FieldTextScale,
             color, UiFontWeight.Bold);
 
@@ -58,7 +58,7 @@ internal sealed partial class TextEntryOverlay {
             MaterialUi.Line(new Vector2(caretX, field.Y + 20f),
                 new Vector2(caretX, field.Bottom - 20f), 2.5f, palette.Primary);
         }
-        SetTextInputRectangle(field);
+        MaterialTextInputFocus.SetTextInputRectangle(field);
 
         // Unbounded fields show only the count.
         string counter = edit.IsUnbounded
@@ -75,7 +75,7 @@ internal sealed partial class TextEntryOverlay {
                 new Vector2(0f, 0.5f), MaterialTextRole.Caption, ErrorTextColor, 1f,
                 scaleOverride: 0.39f);
         } else if (!pointerActive && fieldFocused) {
-            MaterialUiKit.Text(UiText("microblocks_qol_text_entry_field_hint",
+            MaterialUiKit.Text(UiText.Get("microblocks_qol_text_entry_field_hint",
                     "Stick: move caret · Down: back to keyboard"),
                 new Vector2(field.X + 24f, field.Bottom + 20f), new Vector2(0f, 0.5f),
                 MaterialTextRole.Caption, palette.Primary, 1f, scaleOverride: 0.39f);

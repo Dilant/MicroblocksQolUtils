@@ -173,7 +173,7 @@ internal sealed partial class QolSettingsOverlay {
                     new Vector2(caretX, valueRect.Bottom - 7f), 2f, palette.Primary * alpha);
             }
             // The IME candidate window must not flicker with the caret.
-            SetTextInputRectangle(valueRect);
+            MaterialTextInputFocus.SetTextInputRectangle(valueRect);
         }
     }
 
@@ -268,7 +268,7 @@ internal sealed partial class QolSettingsOverlay {
             MaterialUi.Line(new Vector2(caretX, control.Y + 7f),
                 new Vector2(caretX, control.Bottom - 7f), 2f, palette.Primary * alpha);
         }
-        if (editing) SetTextInputRectangle(control);
+        if (editing) MaterialTextInputFocus.SetTextInputRectangle(control);
     }
 
     private static void RenderAction(SettingRow row, MaterialRect rect, MaterialPalette palette,

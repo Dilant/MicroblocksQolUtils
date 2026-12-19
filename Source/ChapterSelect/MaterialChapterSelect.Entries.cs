@@ -7,8 +7,8 @@ public sealed partial class MaterialChapterSelect {
         allEntries.Clear();
         levelSets.Clear();
         levelSets.Add(new LevelSetEntry(RecentGroupId,
-            UiText("microblocks_qol_chapter_recent", "最近游玩")));
-        levelSets.Add(new LevelSetEntry("", UiText("microblocks_qol_chapter_all_maps", "全部地图")));
+            UiText.Get("microblocks_qol_chapter_recent", "最近游玩")));
+        levelSets.Add(new LevelSetEntry("", UiText.Get("microblocks_qol_chapter_all_maps", "全部地图")));
         bool showCollabMaps = MicroblocksQolUtilsModule.Settings.ChapterSelectShowCollabMaps;
         SaveData? save = SaveData.Instance;
         foreach (AreaData area in AreaData.Areas) {
@@ -24,7 +24,7 @@ public sealed partial class MaterialChapterSelect {
                 && !(save.AssistMode && area.ID <= save.MaxAssistArea)) continue;
 
             string levelSet = area.LevelSet ?? "Celeste";
-            string title = CleanName(area.Name, sid);
+            string title = UiText.Get(area.Name, sid);
             string levelSetTitle = levelSet == "Celeste" ? "Celeste" : Dialog.CleanLevelSet(levelSet);
             // Group special collab SIDs by their collab root.
             string? collabName = CollabUtils2Bridge.GetCollabName(sid);
@@ -35,7 +35,7 @@ public sealed partial class MaterialChapterSelect {
             string badge = collabLobby ? "LOBBY"
                 : collabGym ? "GYM"
                 : collabMap ? "COLLAB"
-                : levelSet == "Celeste" ? UiText("microblocks_qol_chapter_official", "官方") : "MOD";
+                : levelSet == "Celeste" ? UiText.Get("microblocks_qol_chapter_official", "官方") : "MOD";
             string? lobbySid = collabLobby ? sid : CollabUtils2Bridge.GetLobbyForMap(sid);
             if (string.IsNullOrWhiteSpace(lobbySid)) lobbySid = null;
             ChapterMetadata metadata = ResolveMetadata(area);

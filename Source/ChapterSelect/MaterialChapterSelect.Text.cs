@@ -10,11 +10,6 @@ public sealed partial class MaterialChapterSelect {
         return string.IsNullOrWhiteSpace(value) ? fallback : value;
     }
 
-    private static string CleanName(string dialogKey, string fallback) {
-        string value = Dialog.Clean(dialogKey ?? "");
-        return string.IsNullOrWhiteSpace(value) || value == dialogKey ? fallback : value;
-    }
-
     private static List<string> WrapText(string value, float maxWidth, float scale, int maxLines) {
         List<string> lines = [];
         bool truncated = false;
@@ -40,19 +35,5 @@ public sealed partial class MaterialChapterSelect {
         if (truncated && lines.Count > 0)
             lines[^1] = MaterialTextUtil.Ellipsize(lines[^1] + "…", maxWidth, scale);
         return lines;
-    }
-
-    private static string UiText(string key, string fallback) {
-        string value = Dialog.Clean(key);
-        return string.IsNullOrWhiteSpace(value) || value == key ? fallback : value;
-    }
-
-    /// <summary>Dialog lookup that preserves <c>{0}</c> placeholders;
-    /// <see cref="Dialog.Clean"/> strips them.</summary>
-    private static string UiTextFormat(string key, string fallback) {
-        string value = Dialog.Has(key) ? Dialog.Get(key) : "";
-        return string.IsNullOrWhiteSpace(value) || value == key || value == $"[{key}]"
-            ? fallback
-            : value;
     }
 }
