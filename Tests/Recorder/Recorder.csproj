@@ -3,6 +3,12 @@
   <ItemGroup>
     <Compile Include="../../Source/Capture/CapturePresentationGate.cs" Link="CapturePresentationGate.cs" />
     <Compile Include="../../Source/Recorder/AutoRecorder.cs" Link="AutoRecorder.cs" />
+    <Compile Include="../../Source/Recorder/AutoRecorder.FullRecording.cs" Link="AutoRecorder.FullRecording.cs" />
+    <Compile Include="../../Source/Recorder/AutoRecorder.DeathReplay.cs" Link="AutoRecorder.DeathReplay.cs" />
+    <Compile Include="../../Source/Recorder/AutoRecorder.Suspend.cs" Link="AutoRecorder.Suspend.cs" />
+    <Compile Include="../../Source/Recorder/AutoRecorder.Events.cs" Link="AutoRecorder.Events.cs" />
+    <Compile Include="../../Source/Recorder/AutoRecorder.Finalizer.cs" Link="AutoRecorder.Finalizer.cs" />
+    <Compile Include="../../Source/Recorder/AutoRecorder.Types.cs" Link="AutoRecorder.Types.cs" />
     <Compile Include="../../Source/Recorder/PlayerLifecycle.cs" Link="PlayerLifecycle.cs" />
     <Compile Include="../../Source/Recorder/RecordingSessionState.cs" Link="RecordingSessionState.cs" />
     <Compile Include="../../Source/Recorder/RecordingTimeline.cs" Link="RecordingTimeline.cs" />
