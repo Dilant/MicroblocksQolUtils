@@ -7,14 +7,6 @@ using Monocle;
 
 namespace Celeste.Mod.MicroblocksQolUtils;
 
-public readonly record struct RemotePlayer(
-    int Id,
-    string Name,
-    Vector2 Position,
-    string Room,
-    Color Color
-);
-
 /// <summary>
 /// Reflection-only adapter for MiaoNet 0.5+. The utility remains loadable when
 /// MiaoNet is absent, and a MiaoNet update cannot become a hard loader failure.
