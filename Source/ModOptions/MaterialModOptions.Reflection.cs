@@ -7,8 +7,6 @@ namespace Celeste.Mod.MicroblocksQolUtils;
 
 public sealed partial class MaterialModOptions {
 
-    private static readonly FieldInfo? textMenuWidthField = typeof(TextMenu).GetField("width",
-        BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo? intSliderMinimumField = typeof(TextMenuExt.IntSlider).GetField("min",
         BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo? intSliderMaximumField = typeof(TextMenuExt.IntSlider).GetField("max",
@@ -19,12 +17,16 @@ public sealed partial class MaterialModOptions {
     private static readonly FieldInfo? stringExitField =
         typeof(OuiModOptionString).GetField("OnExit",
             BindingFlags.Instance | BindingFlags.NonPublic);
-    private static readonly FieldInfo? submenuEnterOnSelectField =
-        typeof(TextMenuExt.SubMenu).GetField("enterOnSelect",
-            BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo? optionSubMenuLastDirField =
         typeof(TextMenuExt.OptionSubMenu).GetField("lastDir",
             BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo? submenuEnterOnSelectField =
+        typeof(TextMenuExt.SubMenu).GetField("enterOnSelect",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+
+    private static bool SubMenuEntersOnSelect(TextMenu.Item item) =>
+        item is TextMenuExt.SubMenu submenu
+        && submenuEnterOnSelectField?.GetValue(submenu) is true;
 
     private static bool TryGetOption(TextMenu.Item item, out OptionSnapshot snapshot) {
         OptionMetadata metadata = optionMetadata.GetValue(item, BuildOptionMetadata);
@@ -92,9 +94,11 @@ public sealed partial class MaterialModOptions {
         }
         metadata.Change = change;
         metadata.Kind = OptionRules.Classify(
-            item is TextMenu.Option<bool>,
-            item is TextMenu.Slider,
-            item is TextMenu.Option<int>,
+            new OptionShape(
+                IsBool: item is TextMenu.Option<bool>,
+                IsOnOff: item is TextMenu.OnOff,
+                IsSlider: item is TextMenu.Slider,
+                IsIntOption: item is TextMenu.Option<int>),
             OptionRules.ChangeTargetsEnum(change),
             metadata.Labels,
             metadata.Entries);
@@ -154,12 +158,6 @@ public sealed partial class MaterialModOptions {
 
     private static bool IsCompositeMenu(TextMenu.Item item) =>
         item is TextMenuExt.SubMenu or TextMenuExt.OptionSubMenu;
-
-    private static bool TrySetTextMenuRenderWidth(TextMenu target, float width) {
-        if (textMenuWidthField?.FieldType != typeof(float)) return false;
-        textMenuWidthField.SetValue(target, width);
-        return true;
-    }
 
     private static bool SetOptionIndex(TextMenu.Item item, int targetIndex, bool playSound = true) {
         if (!TryGetOption(item, out OptionSnapshot option) || option.Options.Count == 0) return false;

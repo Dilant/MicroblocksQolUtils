@@ -9,16 +9,48 @@ internal enum OptionKind {
     Range
 }
 
+internal readonly record struct OptionShape(bool IsBool, bool IsOnOff, bool IsSlider, bool IsIntOption);
+
 internal static class OptionRules {
-    internal static OptionKind Classify(bool isBool, bool isSlider, bool isIntOption,
-        bool? enumBacked, IReadOnlyList<string> labels, IReadOnlyList<object> entries) {
-        if (isBool) return OptionKind.Switch;
-        if (!isSlider && !isIntOption) return OptionKind.Dropdown;
+    internal static OptionKind Classify(OptionShape shape, bool? enumBacked,
+        IReadOnlyList<string> labels, IReadOnlyList<object> entries) {
+        if (shape.IsOnOff) return OptionKind.Switch;
+        if (shape.IsBool) return LooksBooleanLabels(labels) ? OptionKind.Switch : OptionKind.Dropdown;
+        if (!shape.IsSlider && !shape.IsIntOption) return OptionKind.Dropdown;
         if (enumBacked is true) return OptionKind.Dropdown;
-        if (isSlider && enumBacked is false) return OptionKind.Range;
+        if (shape.IsSlider && enumBacked is false) return OptionKind.Range;
         return HasConsecutiveInts(entries) && labels.Count > 0 && labels.All(LooksNumeric)
             ? OptionKind.Range
             : OptionKind.Dropdown;
+    }
+
+    internal static bool LooksBooleanLabels(IReadOnlyList<string> labels) {
+        if (labels.Count != 2) return false;
+        return labels.All(IsBooleanLabel);
+    }
+
+    private static bool IsBooleanLabel(string label) {
+        string text = label.Trim();
+        return text.Equals("on", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("off", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("true", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("false", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("yes", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("no", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("enable", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("disable", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("enabled", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("disabled", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("开", StringComparison.Ordinal)
+            || text.Equals("关", StringComparison.Ordinal)
+            || text.Equals("开启", StringComparison.Ordinal)
+            || text.Equals("关闭", StringComparison.Ordinal)
+            || text.Equals("启用", StringComparison.Ordinal)
+            || text.Equals("禁用", StringComparison.Ordinal)
+            || text.Equals("是", StringComparison.Ordinal)
+            || text.Equals("否", StringComparison.Ordinal)
+            || text.Equals("真", StringComparison.Ordinal)
+            || text.Equals("假", StringComparison.Ordinal);
     }
 
     internal static bool? ChangeTargetsEnum(Delegate? change) {

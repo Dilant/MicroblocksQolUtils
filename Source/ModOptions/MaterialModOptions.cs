@@ -22,6 +22,12 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
     private const float DescriptionScale = 0.32f;
     private const float DescriptionTopPadding = 8f;
     private const float DescriptionBottomPadding = 8f;
+    private const float DescriptionDetailsHeight = 30f;
+    private const float DescriptionDetailsGap = 6f;
+    private const float DescriptionDetailsWidth = 230f;
+    private const float DescriptionOverlayScale = 0.34f;
+    private const float DescriptionOverlayLineHeight = 32f;
+    private const float DescriptionOverlayPadding = 10f;
     private const float RowTextOffset = 58f;
     // Error text uses a lighter tone than the border.
     private static readonly Color ErrorTextColor = new(255, 180, 171);
@@ -29,8 +35,6 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
     private const float DropdownItemHeight = 46f;
     private const int DropdownMaxVisibleItems = 8;
     private const int SearchTextLimit = 80;
-    private const float CompositePopupHorizontalPadding = 48f;
-    private const float CompositePopupDescriptionGap = 14f;
     // Rate-limit the tick audio when adjusting slider.
     private const float SliderAudioInterval = 0.08f;
 
@@ -62,11 +66,13 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
     private readonly Dictionary<TextMenu.Item, string> favoriteKeys = [];
     private readonly MaterialScrollController tabScroll = new();
     private readonly MaterialScrollController rowScroll = new();
-    private readonly MaterialScrollController compositePopupScroll = new();
     private readonly MaterialScrollViewport tabViewport = new("mqol-mod-options-tabs");
     private readonly MaterialScrollViewport rowViewport = new("mqol-mod-options-rows");
-    private readonly MaterialScrollViewport compositePopupViewport = new("mqol-mod-options-composite-popup");
+    private readonly MaterialScrollViewport subpageViewport = new("mqol-mod-options-subpage");
+    private readonly MaterialScrollViewport descriptionOverlayViewport = new("mqol-mod-options-description-overlay");
     private readonly MaterialMotionController motion = new();
+    private readonly List<SubpageEntry> subpageStack = [];
+    private PendingReturn? pendingReturn;
 
     private TextMenu? menu;
     private Level? pauseLevel;
@@ -79,15 +85,14 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
     private float inputDelay;
     internal bool AcceptsTouch => Visible && Active && display && inputDelay <= 0 && ease > 0.99f
         && (pauseLevel is not null || Selected && Focused);
-    private string TouchContext => $"mods:{selectedTab}:{tabSearch.Text}:{settingSearch.Text}:{IdentityHash(dropdownItem)}:{CompositeTouchKey()}";
+    private string TouchContext => $"mods:{selectedTab}:{tabSearch.Text}:{settingSearch.Text}:{IdentityHash(dropdownItem)}:{SubpageTouchKey()}";
     private CloseDestination closeDestination;
     private bool saveStarted;
     private string? savedTabId;
     private int savedItemOrdinal = -1;
     private TextMenu.Item? dropdownItem;
-    private TextMenu.Item? compositePopupItem;
-    private PopupDescriptionLayout? popupDescriptionLayout;
     private TextMenu.Item? draggedSlider;
+    private DescriptionOverlayState? descriptionOverlay;
     private int keyboardSliderDirection;
     private float keyboardSliderHold;
     private float keyboardSliderAccumulator;
@@ -101,7 +106,7 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
     private readonly TextCaretBlink searchBlink = new();
     private string imeText = "";
     private SearchTarget searchTarget;
-    private bool configOverlayOpen;
+    private bool externalMenuOpen;
     private readonly List<Entity> externalOverlays = [];
     private readonly List<(Entity Entity, bool Visible)> hiddenOverlays = [];
     private readonly Dictionary<TextMenu.Item, StringSettingEntry> stringSettings = [];
@@ -179,9 +184,16 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
         inputDelay = 0.18f;
         closeDestination = CloseDestination.None;
         saveStarted = false;
+        bool restoring = pendingReturn is { } pending && ReferenceEquals(pending.Source, from);
+        PendingReturn? returnState = restoring ? pendingReturn : null;
+        pendingReturn = null;
+        CloseDescriptionOverlay(playSound: false);
+        CloseSubpage(playSound: false);
         BuildMenu(inGame: false);
         AttachMenu();
-        RestoreTab(from is OuiModOptions.ISubmenu);
+        RestoreTab(restoring || from is OuiModOptions.ISubmenu);
+        if (returnState?.Frames is { Count: > 0 } frames)
+            RestoreSubpageFrames(frames);
         Audio.Play("event:/ui/main/whoosh_large_in");
         yield return null;
     }
@@ -193,6 +205,9 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
         CloseTextEntry();
         if (menu is not null) menu.Focused = false;
         SaveTabState();
+        pendingReturn = next is not null && next is not OuiMainMenu
+            ? new PendingReturn(next, CaptureSubpageFrames())
+            : null;
         for (float timer = 0f; timer < 0.16f; timer += Engine.RawDeltaTime) yield return null;
         yield return Everest.SaveSettings();
         DetachMenu();
@@ -221,7 +236,8 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
         if (pauseLevel is not null) pauseLevel.AllowHudHide = oldAllowHudHide;
         tabViewport.Dispose();
         rowViewport.Dispose();
-        compositePopupViewport.Dispose();
+        subpageViewport.Dispose();
+        descriptionOverlayViewport.Dispose();
         motion.Dispose();
         base.Removed(scene);
     }
@@ -229,11 +245,20 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
     public override void Update() {
         MaterialTouch.BeginUpdate(this);
         base.Update();
+        UpdateCore();
+        RefreshWarningStates();
+    }
+
+    private void UpdateCore() {
         RefreshExternalOverlays();
         ModOptionsLayout layout = ModOptionsLayout.Create(1f - Ease.CubeOut(ease));
         tabScroll.Update(MaxTabScroll(layout));
-        rowScroll.Update(MaxRowScroll(layout));
-        compositePopupScroll.Update(MaxCompositePopupScroll(layout));
+        if (subpageStack.Count > 0) {
+            ModOptionsLayout contentLayout = SubpageContentLayout(layout, out _, out _, out _, out _);
+            subpageStack[^1].Scroll.Update(MaxRowScroll(contentLayout));
+        } else {
+            rowScroll.Update(MaxRowScroll(layout));
+        }
         ease = Calc.Approach(ease, display ? 1f : 0f, Engine.RawDeltaTime * 7.5f);
         inputDelay -= Engine.RawDeltaTime;
         sliderAudioCooldown = Math.Max(0f, sliderAudioCooldown - Engine.RawDeltaTime);
@@ -255,8 +280,8 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
             CancelSliderDrag();
             return;
         }
-        if (configOverlayOpen) {
-            // The key/button config screen owns input while it is open.
+        if (externalMenuOpen) {
+            // The external menu owns input while it is open.
             CancelSliderDrag();
             menu.Focused = false;
             return;
@@ -268,7 +293,10 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
             return;
         }
         if (inlineEditing is not null) {
-            if (UpdateInlineEdit(layout)) {
+            ModOptionsLayout inlineLayout = subpageStack.Count > 0
+                ? SubpageContentLayout(layout, out _, out _, out _, out _)
+                : layout;
+            if (UpdateInlineEdit(inlineLayout)) {
                 menu.Focused = false;
                 return;
             }
@@ -276,14 +304,20 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
             skipClickAfterInlineExit = true;
         }
         bool acceptsInput = pauseLevel is not null || Selected && Focused;
-        if (compositePopupItem is not null) {
+        if (descriptionOverlay is not null) {
             CancelSliderDrag();
             menu.Focused = false;
+            if (acceptsInput && inputDelay <= 0f) UpdateDescriptionOverlay(layout);
+            return;
+        }
+        if (subpageStack.Count > 0) {
+            menu.Focused = false;
             if (!acceptsInput || inputDelay > 0f) {
-                UpdateMenuWithoutCompositeInput();
+                CancelSliderDrag();
+                UpdateSubpageMenu();
                 return;
             }
-            UpdateCompositePopup(layout);
+            UpdateSubpage(layout);
             return;
         }
         if (acceptsInput && inputDelay <= 0f && dropdownItem is null
@@ -350,55 +384,36 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
             return;
         }
 
-        if ((Input.MenuConfirm.Pressed
-                || MInput.Keyboard.Pressed(Keys.Enter)
-                || MInput.Keyboard.Pressed(Keys.Space))
-            && menu.Current is { } composite
-            && IsCompositeMenu(composite)) {
-            OpenCompositePopup(composite);
+        if (RowConfirmPressed() && menu.Current is { } keyboardItem) {
+            ActivateRowKeyboard(keyboardItem, RowGamepadConfirm());
             return;
         }
 
-        if ((Input.MenuConfirm.Pressed
-                || MInput.Keyboard.Pressed(Keys.Enter)
-                || MInput.Keyboard.Pressed(Keys.Space))
-            && menu.Current is { } current
-            && TryGetOption(current, out OptionSnapshot option)) {
-            if (option.Kind == OptionKind.Switch) {
-                SetOptionIndex(current, option.Index == 0 ? 1 : 0);
-                return;
-            }
-            if (option.Kind == OptionKind.Dropdown) {
-                OpenDropdown(current, option);
-                return;
-            }
-        }
-
-        if ((Input.MenuConfirm.Pressed
-                || MInput.Keyboard.Pressed(Keys.Enter)
-                || MInput.Keyboard.Pressed(Keys.Space))
-            && menu.Current is { Disabled: false } stringItem
-            && TryGetStringSetting(stringItem, out StringSettingEntry? stringSetting)) {
-            // Gamepad input opens the QWERTY prompt; keyboard and mouse edit in place.
-            OpenStringEditor(stringSetting!,
-                allowGameKeyboard: Input.MenuConfirm.Pressed
-                    && !MInput.Keyboard.Pressed(Keys.Enter)
-                    && !MInput.Keyboard.Pressed(Keys.Space));
-            return;
-        }
-
-        bool rangeHandled = HandleRangeKeyboard();
+        bool rowNavigationHandled = HandleRowLeftRightKeyboard(menu.Current);
         UpdateMouse(layout);
+        if (subpageStack.Count > 0) {
+            FinishSubpageOpenFrame();
+            return;
+        }
+        if (menu!.Current is { } hoverExpanded && IsCompositeMenu(hoverExpanded)
+            && IsExpandedComposite(hoverExpanded)) {
+            AdoptExpandedSubpage(hoverExpanded);
+            FinishSubpageOpenFrame();
+            return;
+        }
+        HandleRowSecondaryAction(menu.Current, layout);
         int previousSelection = menu.Selection;
-        if (rangeHandled) menu.Focused = false;
+        bool suppressMenuInput = rowNavigationHandled;
+        if (suppressMenuInput) menu.Focused = false;
         if (menu.Current is TextMenuExt.OptionSubMenu) {
-            ConsumeCompositeButton(Input.MenuLeft);
-            ConsumeCompositeButton(Input.MenuRight);
+            ConsumeMenuButton(Input.MenuLeft);
+            ConsumeMenuButton(Input.MenuRight);
         }
         menu.Update();
-        if (rangeHandled) menu.Focused = true;
+        if (suppressMenuInput) menu.Focused = true;
         if (menu.Current is { } expanded && IsCompositeMenu(expanded) && IsExpandedComposite(expanded)) {
-            AdoptCompositePopup(expanded);
+            AdoptExpandedSubpage(expanded);
+            FinishSubpageOpenFrame();
             return;
         }
         CaptureNaturalVisibility();
@@ -427,9 +442,10 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
             MaterialTextRole.Caption, palette.OnSurfaceVariant, alpha, scaleOverride: 0.29f);
 
         RenderTabs(layout, palette, alpha);
-        RenderRows(layout, palette, alpha);
+        if (subpageStack.Count > 0) RenderSubpage(layout, palette, alpha);
+        else RenderRows(layout, palette, alpha);
         if (dropdownItem is not null) RenderDropdown(layout, palette, alpha);
-        if (compositePopupItem is not null) RenderCompositePopup(layout, palette, alpha);
+        if (descriptionOverlay is not null) RenderDescriptionOverlay(layout, palette, alpha);
     }
 
     void IMaterialCursorOverlay.RenderCursorOverlay() {
@@ -442,7 +458,8 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
     private void BeginClose(CloseDestination destination) {
         if (pauseLevel is null || closeDestination != CloseDestination.None) return;
         CloseDropdown(playSound: false);
-        CloseCompositePopup(playSound: false);
+        CloseDescriptionOverlay(playSound: false);
+        CloseSubpage(playSound: false);
         closeDestination = destination;
         display = false;
         if (menu is not null) menu.Focused = false;
@@ -490,6 +507,7 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
         if (next is OuiModOptions
             && MicroblocksQolUtilsModule.Settings.ReplaceEverestModOptions
             && self.GetUI<MaterialModOptions>() is { } material) {
+            if (ReferenceEquals(material, self.Current)) return EmptyRoutine();
             next = material;
         } else if (next is OuiModOptionString optionString
             && MicroblocksQolUtilsModule.Settings.ReplaceEverestModOptions

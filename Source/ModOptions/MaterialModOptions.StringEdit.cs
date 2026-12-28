@@ -31,7 +31,6 @@ public sealed partial class MaterialModOptions {
     private void BeginInlineEdit(StringSettingEntry setting) {
         if (inlineEditing is not null) EndInlineEdit();
         CloseDropdown(playSound: false);
-        CloseCompositePopup(playSound: false);
         inlineEditing = setting;
         inlineText = new TextEditBuffer(setting.Value(), setting.MaxLength);
         inlineIme = "";
@@ -184,7 +183,8 @@ public sealed partial class MaterialModOptions {
         inlineLeftRepeat.Reset();
         inlineRightRepeat.Reset();
         ReleaseInlineInput();
-        if (menu is not null) menu.Focused = searchTarget == SearchTarget.None;
+        if (menu is not null)
+            menu.Focused = subpageStack.Count == 0 && searchTarget == SearchTarget.None;
     }
 
     private void SubscribeInlineInput() {
@@ -205,7 +205,6 @@ public sealed partial class MaterialModOptions {
     private void OpenTextEntry(StringSettingEntry setting) {
         if (textEntry is not null || Scene is null || menu is null) return;
         CloseDropdown(playSound: false);
-        CloseCompositePopup(playSound: false);
         Audio.Play("event:/ui/main/savefile_rename_start");
         menu.Focused = false;
         textEntry = new TextEntryOverlay(
@@ -216,7 +215,8 @@ public sealed partial class MaterialModOptions {
             value => CommitStringSetting(setting, value),
             () => {
                 textEntry = null;
-                if (menu is not null) menu.Focused = searchTarget == SearchTarget.None;
+                if (menu is not null)
+                    menu.Focused = subpageStack.Count == 0 && searchTarget == SearchTarget.None;
             }
         );
         Scene.Add(textEntry);
@@ -241,7 +241,11 @@ public sealed partial class MaterialModOptions {
     /// Opens the shared in-game prompt for an <see cref="OuiModOptionString"/> request.
     /// </summary>
     internal bool BeginStringEntry(OuiModOptionString optionString) {
-        if (menu is null || Scene is null || menu.Current is not { Disabled: false } item) return false;
+        if (menu is null || Scene is null) return false;
+        TextMenu.Item? item = subpageStack.Count > 0
+            ? SelectedSubpageItem(subpageStack[^1])
+            : menu.Current;
+        if (item is null || item.Disabled) return false;
         if (!stringSettings.TryGetValue(item, out StringSettingEntry? entry)) {
             string initial = optionString.StartingValue ?? "";
             string label = item is TextMenu.Button button
@@ -249,6 +253,9 @@ public sealed partial class MaterialModOptions {
                 : TryGetLabel(item, out string itemLabel) ? itemLabel : "";
             string displayName = DisplayNameFromLabel(label, initial);
             Action<string>? apply = stringValueChangeField?.GetValue(optionString) as Action<string>;
+            Action<bool>? exit = OptionStringCallbacks.UnwrapExit(
+                stringExitField?.GetValue(optionString) as Action<bool>,
+                typeof(OuiModOptionString));
             string current = initial;
             int maxLength = optionString.MaxValueLength > 0
                 ? optionString.MaxValueLength
@@ -259,6 +266,7 @@ public sealed partial class MaterialModOptions {
                 value => {
                     current = value;
                     apply?.Invoke(value);
+                    exit?.Invoke(true);
                     if (item is TextMenu.Button target)
                         target.Label = Relabel(target.Label, displayName, value);
                 },

@@ -20,7 +20,8 @@ public sealed partial class MaterialModOptions {
     private void SelectTab(int index, bool playSound = true) {
         if (tabs.Count == 0) return;
         CloseDropdown(playSound: false);
-        CloseCompositePopup(playSound: false);
+        CloseDescriptionOverlay(playSound: false);
+        CloseSubpage(playSound: false);
         SaveTabState();
         selectedTab = Math.Clamp(index, 0, tabs.Count - 1);
         rowScroll.Reset();
@@ -56,7 +57,7 @@ public sealed partial class MaterialModOptions {
         bool tabVisible = FilteredTabIndices().Contains(selectedTab);
         foreach (TextMenu.Item item in menu.Items) {
             bool visible = tabVisible && active.Contains(item) && naturalVisibility.GetValueOrDefault(item);
-            if (visible && item is not TextMenuExt.EaseInSubHeaderExt)
+            if (visible && !IsDescriptionItem(item))
                 visible = MatchesSettingSearch(SourceTabFor(item, tab), item);
             item.Visible = visible;
         }
@@ -81,7 +82,7 @@ public sealed partial class MaterialModOptions {
         if (menu is null || tabs.Count == 0) return;
         ModTab tab = tabs[selectedTab];
         foreach (TextMenu.Item item in tab.Items) {
-            if (item is not TextMenuExt.EaseInSubHeaderExt
+            if (!IsDescriptionItem(item)
                 && !MatchesSettingSearch(SourceTabFor(item, tab), item)) continue;
             naturalVisibility[item] = item.Visible;
         }

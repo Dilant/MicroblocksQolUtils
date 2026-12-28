@@ -8,6 +8,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Source/ModOptions/OptionRules.cs" Link="OptionRules.cs" />
+    <Compile Include="../../Source/ModOptions/OptionDescriptionCandidates.cs" Link="OptionDescriptionCandidates.cs" />
+    <Compile Include="../../Source/ModOptions/DescriptionVisibilityTracker.cs" Link="DescriptionVisibilityTracker.cs" />
+    <Compile Include="../../Source/ModOptions/OptionStringCallbacks.cs" Link="OptionStringCallbacks.cs" />
     <Compile Include="../../Source/Ui/TextEdit/TextEditBuffer.cs" Link="TextEditBuffer.cs" />
     <Compile Include="../../Source/Ui/TextEdit/TextEditError.cs" Link="TextEditError.cs" />
     <Compile Include="../../Source/Ui/TextEdit/TextKeyRepeat.cs" Link="TextKeyRepeat.cs" />

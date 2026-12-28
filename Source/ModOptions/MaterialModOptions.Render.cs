@@ -69,57 +69,10 @@ public sealed partial class MaterialModOptions {
             UiText.Get("microblocks_qol_modoptions_search_settings", "搜索当前设置…"),
             "mod-options.search.settings", palette, alpha);
 
-        menu!.Alpha = alpha;
-        menu.HighlightColor = visual.Accent;
-        menu.MinWidth = Math.Max(600f, layout.Rows.Width - 54f);
+        PrepareMenuChrome(layout, visual, alpha);
         rowViewport.Render(layout.Rows, () => {
-            bool renderedAny = false;
-            foreach (RowPlacement placement in RowPlacements(layout)) {
-                TextMenu.Item item = placement.Item;
-                MaterialRect rect = placement.Rect;
-                if (rect.Bottom < layout.Rows.Y || rect.Y > layout.Rows.Bottom) continue;
-                renderedAny = true;
-                bool selected = menu.Current == item && item.Hoverable;
-                if (item is TextMenuExt.EaseInSubHeaderExt standalone && placement.Description is null) {
-                    RenderDescription(standalone, rect, palette, alpha, embedded: false, listRow: true);
-                    continue;
-                }
-                if (item is TextMenu.SubHeader header) {
-                    string title = MaterialTextUtil.Ellipsize(header.Title, rect.Width - 16f,
-                        0.34f, UiFontWeight.Bold);
-                    MaterialUiKit.Text(title, new Vector2(rect.X + 8f, rect.Center.Y),
-                        new Vector2(0f, 0.5f), MaterialTextRole.Section,
-                        palette.Primary, alpha, scaleOverride: 0.34f);
-                    continue;
-                }
-                Color rowFill = selected
-                    ? Color.Lerp(palette.SurfaceHighest, visual.Accent, 0.10f)
-                    : palette.SurfaceHigh;
-                MaterialUi.RoundedRect(rect.X, rect.Y, rect.Width, rect.Height, 18f,
-                    rowFill * ((selected ? 0.96f : 0.48f) * alpha));
-                MaterialUi.RoundedOutline(rect.X, rect.Y, rect.Width, rect.Height, 18f, 1f,
-                    (selected ? visual.Accent : palette.Outline) * ((selected ? 0.34f : 0.12f) * alpha));
-                motion.RenderStateLayer(ItemKey(item), rect, 18f, visual.Accent, alpha);
-                MaterialRect primary = PrimaryRect(placement);
-                bool hasDescription = placement.Description is not null;
-                if (CanFavorite(item)) {
-                    MaterialRect favorite = FavoriteRect(primary);
-                    motion.RenderStateLayer(FavoriteKey(item), favorite, favorite.Width / 2f,
-                        visual.Accent, alpha);
-                    MaterialUiKit.Icon("star", favorite.Center, 21f, visual.Accent, alpha,
-                        filled: IsFavorite(item));
-                }
-                if (!RenderStandardItem(item, primary, palette, alpha, selected, hasDescription)) {
-                    item.Render(new Vector2(primary.X + 60f,
-                        hasDescription ? primary.Y + DescribedTitleHeight / 2f : primary.Center.Y), selected);
-                }
-                if (placement.Description is { } description) {
-                    RenderDescription(description,
-                        new MaterialRect(rect.X, rect.Y + DescribedTitleHeight,
-                            rect.Width, rect.Bottom - rect.Y - DescribedTitleHeight),
-                        palette, alpha, embedded: true);
-                }
-            }
+            RenderRowPlacements(layout, palette, alpha, visual.Accent, menu?.Current,
+                allowFavorites: true, out bool renderedAny);
             if (!renderedAny) {
                 string empty = FilteredTabIndices().Count == 0
                     ? UiText.Get("microblocks_qol_modoptions_no_tabs", "没有匹配的模组")
@@ -131,18 +84,185 @@ public sealed partial class MaterialModOptions {
                     palette.OnSurfaceVariant, alpha, scaleOverride: 0.36f);
             }
         });
+        RenderRowScrollbar(layout, rowScroll, MaxRowScroll(layout), palette, alpha);
+    }
 
-        float maximum = MaxRowScroll(layout);
-        if (maximum > 0f) {
-            float ratio = layout.Rows.Height / (layout.Rows.Height + maximum);
-            float thumbHeight = Math.Max(52f, layout.Rows.Height * ratio);
-            float travel = layout.Rows.Height - thumbHeight;
-            float y = layout.Rows.Y + rowScroll.Offset / maximum * travel;
-            MaterialUi.RoundedRect(layout.Rows.Right + 8f, layout.Rows.Y, 5f, layout.Rows.Height, 2.5f,
-                palette.Outline * (0.20f * alpha));
-            MaterialUi.RoundedRect(layout.Rows.Right + 8f, y, 5f, thumbHeight, 2.5f,
-                palette.Primary * (0.72f * alpha));
+    private void RenderSubpage(ModOptionsLayout layout, MaterialPalette palette, float alpha) {
+        if (subpageStack.Count == 0 || menu is null) return;
+        SubpageEntry entry = subpageStack[^1];
+        ModOptionsLayout contentLayout = SubpageContentLayout(layout, out var description,
+            out var descriptionLines, out float descriptionHeight, out bool descriptionTruncated);
+        TabVisual visual = TabVisualFor(tabs[selectedTab], palette);
+        MaterialSplitPageChrome.RenderContentSurface(layout.Content, palette, alpha);
+        RenderSubpageNav(layout, entry, visual, palette, alpha);
+        PrepareMenuChrome(contentLayout, visual, alpha);
+        TextMenu.Item? selected = SelectedSubpageItem(entry);
+        subpageViewport.Render(contentLayout.Rows, () => {
+            RenderRowPlacements(contentLayout, palette, alpha, visual.Accent, selected,
+                allowFavorites: false, out bool renderedAny);
+            if (!renderedAny) {
+                string empty = string.IsNullOrWhiteSpace(entry.Search.Text)
+                    ? UiText.Get("microblocks_qol_modoptions_empty", "没有可用设置")
+                    : UiText.Get("microblocks_qol_modoptions_no_settings", "没有匹配的设置");
+                MaterialUiKit.Text(empty,
+                    contentLayout.Rows.Center, new Vector2(0.5f), MaterialTextRole.Body,
+                    palette.OnSurfaceVariant, alpha, scaleOverride: 0.36f);
+            }
+        });
+        if (description is not null && descriptionLines is not null) {
+            RenderDescription(description,
+                SubpageDescriptionRect(layout, descriptionHeight),
+                palette, alpha, embedded: false, listRow: true, lines: descriptionLines);
+            if (descriptionTruncated) {
+                RenderDescriptionDetailsButton(
+                    SubpageDescriptionDetailsRect(layout, descriptionLines, descriptionHeight),
+                    entry.Container, visual.Accent, palette, alpha);
+            }
         }
+        RenderRowScrollbar(contentLayout, entry.Scroll, MaxRowScroll(contentLayout), palette, alpha);
+    }
+
+    private void PrepareMenuChrome(ModOptionsLayout layout, TabVisual visual, float alpha) {
+        if (menu is null) return;
+        menu.Alpha = alpha;
+        menu.HighlightColor = visual.Accent;
+        menu.MinWidth = Math.Max(600f, layout.Rows.Width - 54f);
+    }
+
+    private void RenderRowPlacements(ModOptionsLayout layout, MaterialPalette palette, float alpha,
+        Color accent, TextMenu.Item? selectedItem, bool allowFavorites, out bool renderedAny) {
+        renderedAny = false;
+        foreach (RowPlacement placement in RowPlacements(layout)) {
+            TextMenu.Item item = placement.Item;
+            MaterialRect rect = placement.Rect;
+            if (rect.Bottom < layout.Rows.Y || rect.Y > layout.Rows.Bottom) continue;
+            renderedAny = true;
+            bool selected = selectedItem == item && item.Hoverable;
+            if (placement.Description is null
+                && TryGetDescriptionItem(item, out TextMenuExt.SubHeaderExt? standalone)) {
+                List<string> standaloneLines = DescriptionLines(standalone.Title, rect.Width,
+                    embedded: false, listRow: true, out bool standaloneTruncated);
+                RenderDescription(standalone, rect, palette, alpha, embedded: false, listRow: true,
+                    lines: standaloneLines);
+                if (standaloneTruncated) {
+                    RenderDescriptionDetailsButton(
+                        DescriptionDetailsRect(rect, embedded: false, standaloneLines.Count),
+                        item, accent, palette, alpha);
+                }
+                continue;
+            }
+            if (item is TextMenu.SubHeader header) {
+                string title = MaterialTextUtil.Ellipsize(header.Title, rect.Width - 16f,
+                    0.34f, UiFontWeight.Bold);
+                MaterialUiKit.Text(title, new Vector2(rect.X + 8f, rect.Center.Y),
+                    new Vector2(0f, 0.5f), MaterialTextRole.Section,
+                    palette.Primary, alpha, scaleOverride: 0.34f);
+                continue;
+            }
+            Color rowFill = selected
+                ? Color.Lerp(palette.SurfaceHighest, accent, 0.10f)
+                : palette.SurfaceHigh;
+            MaterialUi.RoundedRect(rect.X, rect.Y, rect.Width, rect.Height, 18f,
+                rowFill * ((selected ? 0.96f : 0.48f) * alpha));
+            MaterialUi.RoundedOutline(rect.X, rect.Y, rect.Width, rect.Height, 18f, 1f,
+                (selected ? accent : palette.Outline) * ((selected ? 0.34f : 0.12f) * alpha));
+            motion.RenderStateLayer(ItemKey(item), rect, 18f, accent, alpha);
+            MaterialRect primary = PrimaryRect(placement);
+            bool hasDescription = placement.Description is not null;
+            if (allowFavorites && CanFavorite(item)) {
+                MaterialRect favorite = FavoriteRect(primary);
+                motion.RenderStateLayer(FavoriteKey(item), favorite, favorite.Width / 2f,
+                    accent, alpha);
+                MaterialUiKit.Icon("star", favorite.Center, 21f, accent, alpha,
+                    filled: IsFavorite(item));
+            }
+            if (!RenderStandardItem(item, primary, palette, alpha, selected, hasDescription)) {
+                item.Render(new Vector2(primary.X + 60f,
+                    hasDescription ? primary.Y + DescribedTitleHeight / 2f : primary.Center.Y), selected);
+            }
+            if (placement.Description is { } description) {
+                List<string> descriptionLines = DescriptionLines(description.Title, rect.Width,
+                    embedded: true, listRow: false, out bool descriptionTruncated);
+                RenderDescription(description,
+                    new MaterialRect(rect.X, rect.Y + DescribedTitleHeight,
+                        rect.Width, rect.Bottom - rect.Y - DescribedTitleHeight),
+                    palette, alpha, embedded: true, lines: descriptionLines);
+                if (descriptionTruncated) {
+                    RenderDescriptionDetailsButton(
+                        DescriptionDetailsRect(rect, embedded: true, descriptionLines.Count),
+                        item, accent, palette, alpha);
+                }
+            }
+        }
+    }
+
+    private static void RenderRowScrollbar(ModOptionsLayout layout, MaterialScrollController scroll,
+        float maximum, MaterialPalette palette, float alpha) {
+        if (maximum <= 0f) return;
+        float ratio = layout.Rows.Height / (layout.Rows.Height + maximum);
+        float thumbHeight = Math.Max(52f, layout.Rows.Height * ratio);
+        float travel = layout.Rows.Height - thumbHeight;
+        float y = layout.Rows.Y + scroll.Offset / maximum * travel;
+        MaterialUi.RoundedRect(layout.Rows.Right + 8f, layout.Rows.Y, 5f, layout.Rows.Height, 2.5f,
+            palette.Outline * (0.20f * alpha));
+        MaterialUi.RoundedRect(layout.Rows.Right + 8f, y, 5f, thumbHeight, 2.5f,
+            palette.Primary * (0.72f * alpha));
+    }
+
+    private void RenderSubpageNav(ModOptionsLayout layout, SubpageEntry entry, TabVisual visual,
+        MaterialPalette palette, float alpha) {
+        MaterialRect nav = layout.ContentHeader;
+        MaterialRect back = layout.SubpageBack;
+        MaterialUi.RoundedRect(back.X, back.Y, back.Width, back.Height, back.Height / 2f,
+            palette.SurfaceHighest * (0.88f * alpha));
+        motion.RenderStateLayer("mod-options.subpage.back", back, back.Height / 2f, visual.Accent,
+            alpha);
+        MaterialUiKit.Icon("arrow_back", new Vector2(back.X + 26f, back.Center.Y), 20f,
+            palette.OnSurfaceVariant, alpha);
+        MaterialUiKit.Text(UiText.Get("microblocks_qol_modoptions_back", "返回"),
+            new Vector2(back.X + 48f, back.Center.Y), new Vector2(0f, 0.5f),
+            MaterialTextRole.Label, palette.OnSurface, alpha, scaleOverride: 0.27f);
+
+        bool variantPage = HasSubpageVariants(entry);
+        MaterialRect search = layout.SubpageSearch(variantPage);
+        float titleRight = search.X - 18f;
+        string path = SubpagePathLabel();
+        float titleWidth = Math.Max(120f, titleRight - (back.Right + 18f));
+        MaterialUiKit.Text(MaterialTextUtil.Ellipsize(path, titleWidth, 0.40f, UiFontWeight.Bold),
+            new Vector2(back.Right + 18f, nav.Center.Y), new Vector2(0f, 0.5f),
+            MaterialTextRole.Title, palette.OnSurface, alpha, scaleOverride: 0.40f);
+        RenderSearchBox(search, entry.Search, searchTarget == SearchTarget.Subpage,
+            UiText.Get("microblocks_qol_modoptions_search_subpage", "搜索当前页面…"),
+            "mod-options.subpage.search", palette, alpha);
+
+        if (variantPage && entry.Container is TextMenuExt.OptionSubMenu optionSubMenu)
+            RenderSubpageVariant(layout, entry, optionSubMenu, visual.Accent, palette, alpha);
+    }
+
+    private void RenderSubpageVariant(ModOptionsLayout layout, SubpageEntry entry,
+        TextMenuExt.OptionSubMenu optionSubMenu, Color accent, MaterialPalette palette, float alpha) {
+        MaterialRect control = layout.SubpageVariant;
+        bool headerFocused = entry.Selection == -1;
+        MaterialUi.RoundedRect(control.X, control.Y, control.Width, control.Height, 18f,
+            palette.SurfaceHighest * (0.88f * alpha));
+        MaterialUi.RoundedOutline(control.X, control.Y, control.Width, control.Height, 18f,
+            headerFocused ? 2f : 1f,
+            (headerFocused ? palette.Primary : palette.Outline)
+            * (alpha * (headerFocused ? 1f : 0.52f)));
+        motion.RenderStateLayer("mod-options.subpage.variant", control, 18f, accent, alpha);
+
+        bool canGoLeft = optionSubMenu.MenuIndex > 0;
+        bool canGoRight = optionSubMenu.MenuIndex < optionSubMenu.Menus.Count - 1;
+        MaterialUiKit.Icon("arrow_back", layout.SubpageVariantArrow(left: true).Center, 18f,
+            canGoLeft ? palette.OnSurfaceVariant : palette.OnSurfaceVariant * 0.35f, alpha);
+        MaterialUiKit.Icon("arrow_forward", layout.SubpageVariantArrow(left: false).Center, 18f,
+            canGoRight ? palette.OnSurfaceVariant : palette.OnSurfaceVariant * 0.35f, alpha);
+        int variantIndex = Math.Clamp(optionSubMenu.MenuIndex, 0, optionSubMenu.Menus.Count - 1);
+        string variant = optionSubMenu.Menus[variantIndex].Item1;
+        MaterialUiKit.Text(MaterialTextUtil.Ellipsize(variant, control.Width - 124f, 0.28f,
+                UiFontWeight.Bold),
+            control.Center, new Vector2(0.5f, 0.5f), MaterialTextRole.Label, palette.OnSurface,
+            alpha, scaleOverride: 0.28f);
     }
 
     private bool RenderStandardItem(TextMenu.Item item, MaterialRect rect, MaterialPalette palette,
@@ -203,13 +323,20 @@ public sealed partial class MaterialModOptions {
             RenderActionControl(action, value, palette, alpha, enabled);
             return true;
         }
-        if (TryGetLabel(item, out string label)) {
+        if (IsCompositeMenu(item)) {
             MaterialRect action = ActionControlRect(rect);
+            string label = TryGetLabel(item, out string compositeLabel) ? compositeLabel : "";
             RenderItemLabel(label, rect, action.X - rect.X - 62f, labelColor, alpha,
                 hasDescription);
-            RenderActionControl(action, compositePopupItem == item
-                    ? UiText.Get("microblocks_qol_modoptions_active", "弹窗中")
-                    : UiText.Get("microblocks_qol_modoptions_open", "打开"),
+            RenderActionControl(action, UiText.Get("microblocks_qol_modoptions_details", "详细设置"),
+                palette, alpha, enabled);
+            return true;
+        }
+        if (TryGetLabel(item, out string genericLabel)) {
+            MaterialRect action = ActionControlRect(rect);
+            RenderItemLabel(genericLabel, rect, action.X - rect.X - 62f, labelColor, alpha,
+                hasDescription);
+            RenderActionControl(action, UiText.Get("microblocks_qol_modoptions_open", "打开"),
                 palette, alpha, enabled);
             return true;
         }
@@ -383,10 +510,10 @@ public sealed partial class MaterialModOptions {
             enabled ? palette.OnSurface : palette.OnSurfaceVariant * 0.5f, alpha);
     }
 
-    private static void RenderDescription(TextMenuExt.EaseInSubHeaderExt description,
+    private static void RenderDescription(TextMenuExt.SubHeaderExt description,
         MaterialRect rect, MaterialPalette palette, float alpha, bool embedded = false,
         bool listRow = false, List<string>? lines = null) {
-        bool regular = embedded || description.TextColor == Color.Gray;
+        bool regular = description.TextColor == Color.Gray;
         float descriptionAlpha = embedded ? alpha : alpha * Math.Clamp(description.Alpha, 0f, 1f);
         if (!embedded && descriptionAlpha <= 0.001f) return;
         Color accent = regular ? palette.Primary : Color.Lerp(description.TextColor, Color.White, 0.2f);
@@ -475,6 +602,8 @@ public sealed partial class MaterialModOptions {
     private void RenderDropdown(ModOptionsLayout layout, MaterialPalette palette, float alpha) {
         TextMenu.Item? item = dropdownItem;
         if (item is null || !TryGetOption(item, out OptionSnapshot option)) return;
+        if (subpageStack.Count > 0)
+            layout = SubpageContentLayout(layout, out _, out _, out _, out _);
         MaterialRect dropdown = DropdownRect(layout, item, option.Options.Count);
         MaterialUi.RoundedRect(dropdown.X, dropdown.Y + 5f, dropdown.Width, dropdown.Height, 18f,
             Color.Black * (0.24f * alpha));
@@ -515,76 +644,5 @@ public sealed partial class MaterialModOptions {
             MaterialUi.RoundedRect(dropdown.Right - 5f, thumbY, 3f, thumbHeight, 1.5f,
                 palette.Primary * (0.84f * alpha));
         }
-    }
-
-    private void RenderCompositePopup(ModOptionsLayout layout, MaterialPalette palette, float alpha) {
-        TextMenu.Item? item = compositePopupItem;
-        if (item is null || menu is null) return;
-        MaterialRect popup = CompositePopupRect(layout);
-        MaterialRect body = CompositePopupBody(layout);
-        MaterialRect close = CompositePopupCloseRect(layout);
-
-        Draw.Rect(0f, 0f, ScreenWidth, ScreenHeight, Color.Black * (0.58f * alpha));
-        MaterialUi.RoundedRect(popup.X, popup.Y + 10f, popup.Width, popup.Height, 32f,
-            Color.Black * (0.30f * alpha));
-        MaterialUi.RoundedRect(popup.X, popup.Y, popup.Width, popup.Height, 32f,
-            palette.SurfaceHigh * alpha);
-        MaterialUi.RoundedOutline(popup.X, popup.Y, popup.Width, popup.Height, 32f, 2f,
-            palette.Outline * (0.72f * alpha));
-
-        MaterialUiKit.Icon("tune", new Vector2(popup.X + 48f, popup.Y + 43f), 25f,
-            palette.Primary, alpha, filled: true);
-        string title = TryGetLabel(item, out string label)
-            ? MaterialTextUtil.Ellipsize(label, popup.Width - 240f, 0.40f, UiFontWeight.Bold)
-            : UiText.Get("microblocks_qol_modoptions_open", "打开");
-        MaterialUiKit.Text(title, new Vector2(popup.X + 78f, popup.Y + 43f), new Vector2(0f, 0.5f),
-            MaterialTextRole.Title, palette.OnSurface, alpha, scaleOverride: 0.40f);
-        MaterialUi.RoundedRect(close.X, close.Y, close.Width, close.Height, close.Height / 2f,
-            palette.SurfaceHighest * (0.88f * alpha));
-        MaterialUiKit.Icon("close", close.Center, 20f, palette.OnSurfaceVariant, alpha, filled: true);
-        MaterialUi.Line(new Vector2(popup.X + 34f, body.Y - 18f),
-            new Vector2(popup.Right - 34f, body.Y - 18f), 1f, palette.Outline * (0.42f * alpha));
-
-        compositePopupViewport.Render(body, () => {
-            float itemHeight = Math.Max(ActiveFont.LineHeight, item.Height());
-            float originalWidth = menu.Width;
-            float renderWidth = Math.Min(originalWidth,
-                Math.Max(320f, body.Width - CompositePopupHorizontalPadding * 2f));
-            bool widthOverridden = TrySetTextMenuRenderWidth(menu, renderWidth);
-            try {
-                float actualWidth = widthOverridden ? renderWidth : originalWidth;
-                float x = body.X + Math.Max(18f, (body.Width - actualWidth) / 2f);
-                float contentTop = body.Y - compositePopupScroll.Offset
-                    + (itemHeight - item.Height()) * 0.5f;
-                float y = body.Y - compositePopupScroll.Offset + itemHeight / 2f;
-                bool highlighted = item is not TextMenuExt.OptionSubMenu optionSubMenu
-                    || optionSubMenu.Selection < 0;
-                item.Render(new Vector2(x, y), highlighted);
-                if (PopupDescription(layout, item) is { } description) {
-                    RenderDescription(description.Description,
-                        new MaterialRect(body.X + 24f,
-                            contentTop + item.Height() + CompositePopupDescriptionGap,
-                            description.Width, description.Height),
-                        palette, alpha, embedded: false, lines: description.Lines);
-                }
-            } finally {
-                if (widthOverridden) TrySetTextMenuRenderWidth(menu, originalWidth);
-            }
-        });
-
-        float maximum = MaxCompositePopupScroll(layout);
-        if (maximum > 0f) {
-            float ratio = body.Height / (body.Height + maximum);
-            float thumbHeight = Math.Max(46f, body.Height * ratio);
-            float travel = body.Height - thumbHeight;
-            float y = body.Y + compositePopupScroll.Offset / maximum * travel;
-            MaterialUi.RoundedRect(body.Right + 8f, body.Y, 5f, body.Height, 2.5f,
-                palette.Outline * (0.24f * alpha));
-            MaterialUi.RoundedRect(body.Right + 8f, y, 5f, thumbHeight, 2.5f,
-                palette.Primary * (0.82f * alpha));
-        }
-        MaterialUiKit.Text(UiText.Get("microblocks_qol_modoptions_popup_help", "方向键操作  ·  Esc 返回"),
-            new Vector2(popup.Right - 88f, popup.Bottom - 24f), new Vector2(1f, 0.5f),
-            MaterialTextRole.Caption, palette.OnSurfaceVariant, alpha, scaleOverride: 0.25f);
     }
 }

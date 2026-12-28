@@ -19,6 +19,9 @@ public static class SystemTtfFont {
     private static readonly Dictionary<TextRunKey, TextRunCacheEntry> Runs = [];
     private static readonly LinkedList<TextRunKey> RunLru = [];
     private static string loadedIdentity = "";
+    internal static int FontRevision { get; private set; }
+    internal static int FontScalePercent => MicroblocksQolUtilsModule.Settings.FontScalePercent;
+    internal static int UiScaleThousand => (int)MathF.Round(HiDpiSupport.UiScale * 1000f);
 
     public static void Prepare() {
         QolSettings settings = MicroblocksQolUtilsModule.Settings;
@@ -55,6 +58,12 @@ public static class SystemTtfFont {
         string text,
         float scale = 1f,
         UiFontWeight weight = UiFontWeight.Regular
+    ) => MaterialText.MeasureVisible(text, scale, weight);
+
+    internal static Vector2 MeasureVisibleRaw(
+        string text,
+        float scale,
+        UiFontWeight weight
     ) => MeasureMetrics(text, RasterContext.Create(scale), weight).VisualBounds.Size;
 
     /// <summary>Sum of glyph advances; includes spaces and other inkless characters.</summary>
@@ -62,7 +71,32 @@ public static class SystemTtfFont {
         string text,
         float scale = 1f,
         UiFontWeight weight = UiFontWeight.Regular
+    ) => MaterialText.MeasureAdvance(text, scale, weight);
+
+    internal static float MeasureAdvanceRaw(
+        string text,
+        float scale,
+        UiFontWeight weight
     ) => MeasureMetrics(text, RasterContext.Create(scale), weight).LayoutSize.X;
+
+    internal readonly record struct RunMetrics(
+        Vector2 LayoutSize,
+        Vector2 VisualLocation,
+        Vector2 VisualSize
+    );
+
+    internal static RunMetrics MeasureRunRaw(string text, float scale, UiFontWeight weight) {
+        if (string.IsNullOrEmpty(text)) return new RunMetrics(Vector2.Zero, Vector2.Zero, Vector2.Zero);
+        RasterContext context = RasterContext.Create(scale);
+        TextRun run = GetRun(text, context, weight, Color.White);
+        FloatRect visual = context.ToLayout(run.VisualBoundsPixels);
+        return new RunMetrics(context.ToLayout(run.LayoutPixels), visual.Location, visual.Size);
+    }
+
+    public static float LineHeight(float scale = 1f) {
+        RasterContext context = RasterContext.Create(scale);
+        return context.LineHeightPixels * context.TextureScale.Y;
+    }
 
     public static void Draw(
         string text,
@@ -91,6 +125,23 @@ public static class SystemTtfFont {
         Color? outlineColor = null,
         UiFontWeight weight = UiFontWeight.Regular
     ) {
+        if (outline > 0f) {
+            DrawVisualRaw(text, position, justify, scale, color, outline, outlineColor, weight);
+            return;
+        }
+        MaterialText.DrawVisualCore(text, position, justify, scale, color, weight);
+    }
+
+    internal static void DrawVisualRaw(
+        string text,
+        Vector2 position,
+        Vector2 justify,
+        float scale,
+        Color color,
+        float outline = 0f,
+        Color? outlineColor = null,
+        UiFontWeight weight = UiFontWeight.Regular
+    ) {
         if (string.IsNullOrEmpty(text)) return;
         Prepare();
         RasterContext context = RasterContext.Create(scale);
@@ -110,6 +161,15 @@ public static class SystemTtfFont {
         float scale,
         Color color,
         UiFontWeight weight = UiFontWeight.Regular
+    ) => MaterialText.DrawAdvanceCore(text, position, justify, scale, color, weight);
+
+    internal static void DrawAdvanceRaw(
+        string text,
+        Vector2 position,
+        Vector2 justify,
+        float scale,
+        Color color,
+        UiFontWeight weight = UiFontWeight.Regular
     ) {
         if (string.IsNullOrEmpty(text)) return;
         Prepare();
@@ -121,11 +181,32 @@ public static class SystemTtfFont {
         DrawCore(text, position, origin, context, color, weight);
     }
 
+    /// <summary>
+    /// Draws a run with its pen origin at <paramref name="position"/> and layout-based
+    /// vertical justification, so consecutive runs share a baseline.
+    /// </summary>
+    public static void DrawAdvanceLayout(
+        string text,
+        Vector2 position,
+        Vector2 justify,
+        float scale,
+        Color color,
+        UiFontWeight weight = UiFontWeight.Regular
+    ) {
+        if (string.IsNullOrEmpty(text)) return;
+        Prepare();
+        RasterContext context = RasterContext.Create(scale);
+        TextMetrics metrics = MeasureMetrics(text, context, weight);
+        Vector2 origin = metrics.LayoutSize * justify;
+        DrawCore(text, position, origin, context, color, weight);
+    }
+
     public static void Dispose() {
         foreach (TextRunCacheEntry entry in Runs.Values) entry.Run.Texture?.Dispose();
         Runs.Clear();
         RunLru.Clear();
         loadedIdentity = "";
+        FontRevision++;
     }
 
     private static void DrawWithOutline(

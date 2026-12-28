@@ -28,4 +28,8 @@ internal sealed class MaterialScrollController {
         Offset = 0f;
         Target = 0f;
     }
+
+    public void Restore(float offset) {
+        Offset = Target = Math.Max(0f, offset);
+    }
 }

@@ -23,9 +23,13 @@ var tryGetOption = optionsType.GetMethod("TryGetOption", PrivateStatic)!;
 }
 
 Check(Snapshot(new TextMenu.Option<bool>("toggle").Add("Off", false, true).Add("On", true)).Kind
-    == "Switch", "bool option should be a switch");
+    == "Switch", "bool option with standard labels should be a switch");
+Check(Snapshot(new TextMenu.Option<bool>("fold-counter").Add("Fancy", true, true).Add("Subtle", false)).Kind
+    == "Dropdown", "bool option with custom labels should be a dropdown");
 Check(Snapshot(new TextMenu.Option<string>("mode").Add("Off", "off", true).Add("On", "on")).Kind
     == "Dropdown", "string option should be a dropdown");
+Check(Snapshot(new TextMenu.Option<TestBinary>("binary").Add("Off", TestBinary.Off, true).Add("On", TestBinary.On)).Kind
+    == "Dropdown", "two-value enum option should be a dropdown");
 Check(Snapshot(new TextMenu.Option<int>("int-range")
         .Add("0", 0, true).Add("1", 1).Add("2", 2)).Kind
     == "Range", "consecutive numeric int option should be a range");
@@ -75,6 +79,11 @@ enum TestMode {
     Off,
     On,
     Auto
+}
+
+enum TestBinary {
+    Off,
+    On
 }
 
 static class TestModeHolder {

@@ -7,8 +7,8 @@ namespace Celeste.Mod.MicroblocksQolUtils;
 public sealed partial class MaterialModOptions {
 
     /// <summary>A tap moves one step; holding ramps; dragging stays pixel-linear.</summary>
-    private bool HandleRangeKeyboard() {
-        if (menu?.Current is not { } item) {
+    private bool HandleRangeKeyboard(TextMenu.Item? item) {
+        if (item is null) {
             ResetKeyboardSlider();
             return false;
         }
@@ -84,6 +84,71 @@ public sealed partial class MaterialModOptions {
         keyboardSliderAccumulator = 0f;
     }
 
+    private static bool RowConfirmPressed() =>
+        Input.MenuConfirm.Pressed
+        || MInput.Keyboard.Pressed(Keys.Enter)
+        || MInput.Keyboard.Pressed(Keys.Space);
+
+    private static bool RowGamepadConfirm() =>
+        Input.MenuConfirm.Pressed
+        && !MInput.Keyboard.Pressed(Keys.Enter)
+        && !MInput.Keyboard.Pressed(Keys.Space);
+
+    private bool HandleRowLeftRightKeyboard(TextMenu.Item? item) {
+        if (item is null) {
+            ResetKeyboardSlider();
+            return false;
+        }
+        bool rangeHandled = HandleRangeKeyboard(item);
+        if (!rangeHandled && !IsCompositeMenu(item)
+            && (Input.MenuLeft.Pressed || Input.MenuRight.Pressed)) {
+            if (Input.MenuLeft.Pressed) item.LeftPressed();
+            if (Input.MenuRight.Pressed) item.RightPressed();
+            return true;
+        }
+        return rangeHandled;
+    }
+
+    private void ActivateRowKeyboard(TextMenu.Item item, bool allowGameKeyboard) {
+        if (item.Disabled) {
+            Audio.Play("event:/ui/main/button_invalid");
+            return;
+        }
+        if (TryGetOption(item, out OptionSnapshot option)) {
+            if (option.Kind == OptionKind.Switch) {
+                SetOptionIndex(item, option.Index == 0 ? 1 : 0);
+            } else if (option.Kind == OptionKind.Dropdown) {
+                OpenDropdown(item, option);
+            } else {
+                ActivateItem(item);
+            }
+            return;
+        }
+        if (IsCompositeMenu(item)) {
+            OpenSubpage(item);
+            return;
+        }
+        if (TryGetStringSetting(item, out StringSettingEntry? setting)) {
+            OpenStringEditor(setting!, allowGameKeyboard);
+            return;
+        }
+        ActivateItem(item);
+    }
+
+    private bool HandleRowSecondaryAction(TextMenu.Item? item, ModOptionsLayout layout) {
+        if (item is null || !Input.MenuJournal.Pressed) return false;
+        if (item.OnAltPressed is not null) {
+            item.OnAltPressed();
+            ConsumeMenuButton(Input.MenuJournal);
+            return true;
+        }
+        if (TryGetDescriptionDetails(item, layout, out TextMenuExt.SubHeaderExt? description, out _)) {
+            OpenDescriptionOverlay(item, description!);
+            return true;
+        }
+        return false;
+    }
+
     private static bool SetIntSliderValue(TextMenu.Item item, IntSliderSnapshot slider, int value,
         bool playSound = true) {
         if (item is not TextMenuExt.IntSlider intSlider) return false;
@@ -142,11 +207,31 @@ public sealed partial class MaterialModOptions {
         }
 
         RowPlacement? placement = RowAt(mouse, layout);
-        if (placement is null || !placement.Value.Item.Hoverable) return;
+        if (placement is null) return;
+        if (!placement.Value.Item.Hoverable) {
+            TryOpenDescriptionDetails(placement.Value, mouse);
+            return;
+        }
         SelectItem(placement.Value.Item);
         if (!MaterialTouch.PressedLeftButton) return;
-        TextMenu.Item item = placement.Value.Item;
-        if (CanFavorite(item) && FavoriteRect(PrimaryRect(placement.Value)).Contains(mouse)) {
+        ActivateRowMouse(placement.Value.Item, placement.Value, mouse, handleFavorite: true);
+    }
+
+    private bool TryOpenDescriptionDetails(RowPlacement placement, Vector2 mouse) {
+        if (!MaterialTouch.PressedLeftButton) return false;
+        if (!TryGetDescriptionDetails(placement, placement.Rect.Width,
+                out TextMenuExt.SubHeaderExt? description, out MaterialRect detailsRect)
+            || !detailsRect.Contains(mouse)) return false;
+        OpenDescriptionOverlay(placement.Item, description!);
+        motion.Pulse(DescriptionDetailsKey(placement.Item), mouse);
+        return true;
+    }
+
+    private void ActivateRowMouse(TextMenu.Item item, RowPlacement placement, Vector2 mouse,
+        bool handleFavorite) {
+        if (TryOpenDescriptionDetails(placement, mouse)) return;
+        if (handleFavorite && CanFavorite(item)
+            && FavoriteRect(PrimaryRect(placement)).Contains(mouse)) {
             ToggleFavorite(item);
             motion.Pulse(FavoriteKey(item), mouse);
             return;
@@ -155,7 +240,7 @@ public sealed partial class MaterialModOptions {
             Audio.Play("event:/ui/main/button_invalid");
             return;
         }
-        MaterialRect rect = placement.Value.Rect;
+        MaterialRect rect = placement.Rect;
         if (TryGetOption(item, out OptionSnapshot option)) {
             if (option.Kind == OptionKind.Switch) {
                 SetOptionIndex(item, option.Index == 0 ? 1 : 0);
@@ -174,7 +259,7 @@ public sealed partial class MaterialModOptions {
                     sliderAudioCooldown = SliderAudioInterval;
             }
         } else if (IsCompositeMenu(item)) {
-            OpenCompositePopup(item);
+            OpenSubpage(item);
         } else if (TryGetStringSetting(item, out StringSettingEntry? setting)) {
             // Touch uses the published "text" target; desktop mouse edits in place.
             if (!MaterialTouch.Connected) OpenStringEditor(setting!, allowGameKeyboard: false);
@@ -210,8 +295,8 @@ public sealed partial class MaterialModOptions {
 
     private bool TryGetRowPlacement(ModOptionsLayout layout, TextMenu.Item item,
         out RowPlacement placement) {
-        float y = layout.Rows.Y - rowScroll.Offset;
-        foreach (RowEntry row in VisibleRows()) {
+        float y = layout.Rows.Y - ActiveRowScroll.Offset;
+        foreach (RowEntry row in ActiveRows()) {
             float height = RowHeight(row, layout.Rows.Width);
             if (row.Item == item) {
                 placement = new RowPlacement(row.Item, row.Description,
@@ -321,11 +406,11 @@ public sealed partial class MaterialModOptions {
 
     private void RefreshExternalOverlays() {
         externalOverlays.Clear();
-        configOverlayOpen = false;
+        externalMenuOpen = false;
         if (!Visible || Scene is not { } scene) return;
         foreach (Entity entity in scene.Entities) {
-            if (entity is KeyboardConfigUI or ButtonConfigUI) {
-                configOverlayOpen = true;
+            if (entity is TextMenu && !ReferenceEquals(entity, menu) && entity.Visible) {
+                externalMenuOpen = true;
                 if (entity.Depth >= Depth) entity.Depth = Depth - 1;
             }
             if (!entity.Visible || !entity.TagCheck(Tags.HUD) || entity.Depth >= Depth) continue;
@@ -389,13 +474,66 @@ public sealed partial class MaterialModOptions {
     }
 
     private void UpdateInteractions(ModOptionsLayout layout) {
-        if (configOverlayOpen) {
-            // Do not leave hidden setting rows alive as touch targets under the config UI.
+        if (externalMenuOpen) {
+            // Do not leave hidden setting rows alive as touch targets under the external menu.
             MaterialTouch.Suppress(this, motion, TouchContext);
             return;
         }
         if (textEntry is not null) {
             MaterialTouch.Publish(this, textEntry.InteractionTargets(), TouchContext + ":text-entry");
+            motion.Update([]);
+            return;
+        }
+        if (descriptionOverlay is not null) {
+            List<MaterialInteractionTarget> descriptionTargets = [
+                new MaterialInteractionTarget("mod-options.description.close",
+                    layout.DescriptionOverlayClose),
+                new MaterialInteractionTarget("mod-options.description.body",
+                    layout.DescriptionOverlayBody)
+            ];
+            MaterialTouch.Publish(this, descriptionTargets, TouchContext + ":description-overlay");
+            motion.Update(descriptionTargets);
+            return;
+        }
+        if (subpageStack.Count > 0) {
+            if (dropdownItem is not null) {
+                MaterialTouch.Publish(this, [], TouchContext);
+                motion.Update([]);
+                return;
+            }
+            SubpageEntry entry = subpageStack[^1];
+            ModOptionsLayout contentLayout = SubpageContentLayout(layout, out _,
+                out List<string>? descriptionLines, out float descriptionHeight,
+                out bool descriptionTruncated);
+            List<MaterialInteractionTarget> subpageTargets = [];
+            AppendTabInteractions(subpageTargets, layout, includePins: false);
+            subpageTargets.Add(new MaterialInteractionTarget("mod-options.subpage.back", layout.SubpageBack));
+            if (descriptionTruncated && descriptionLines is not null) {
+                subpageTargets.Add(new MaterialInteractionTarget(
+                    DescriptionDetailsKey(entry.Container),
+                    SubpageDescriptionDetailsRect(layout, descriptionLines, descriptionHeight)));
+            }
+            MaterialRect searchRect = layout.SubpageSearch(HasSubpageVariants(entry));
+            subpageTargets.Add(new MaterialInteractionTarget("mod-options.subpage.search", searchRect,
+                Focused: searchTarget == SearchTarget.Subpage, TouchKind: "text",
+                TouchText: entry.Search.Text, TouchMaxLength: SearchTextLimit,
+                TouchTextChanged: value => TouchSearch(SearchTarget.Subpage, value)));
+            if (entry.Container is TextMenuExt.OptionSubMenu option && option.Menus.Count > 0) {
+                subpageTargets.Add(new MaterialInteractionTarget("mod-options.subpage.variant",
+                    layout.SubpageVariant, Enabled: false, Focused: entry.Selection == -1));
+                subpageTargets.Add(new MaterialInteractionTarget("mod-options.subpage.variant.left",
+                    layout.SubpageVariantArrow(left: true)));
+                subpageTargets.Add(new MaterialInteractionTarget("mod-options.subpage.variant.right",
+                    layout.SubpageVariantArrow(left: false)));
+            }
+            AppendRowInteractions(subpageTargets, contentLayout, SelectedSubpageItem(entry),
+                includeFavorites: false);
+            MaterialTouch.Publish(this, subpageTargets, TouchContext);
+            motion.Update(subpageTargets);
+            return;
+        }
+        if (dropdownItem is not null) {
+            MaterialTouch.Publish(this, [], TouchContext);
             motion.Update([]);
             return;
         }
@@ -407,27 +545,15 @@ public sealed partial class MaterialModOptions {
                 Focused: searchTarget == SearchTarget.Settings, TouchKind: "text", TouchText: settingSearch.Text,
                 TouchMaxLength: SearchTextLimit, TouchTextChanged: value => TouchSearch(SearchTarget.Settings, value))
         ];
-        // Modal popups own their entire input surface. Their existing hit testing
-        // handles taps/scrolls; do not expose text fields underneath the popup.
-        if (compositePopupItem is { } popupRoot) {
-            MaterialRect body = CompositePopupBody(layout);
-            List<MaterialInteractionTarget> popupTargets = [
-                new MaterialInteractionTarget("mod-options.popup.close", CompositePopupCloseRect(layout))
-            ];
-            foreach (CompositePlacement placement in CompositePlacements(layout, popupRoot)) {
-                if (placement.Rect.Bottom < body.Y || placement.Rect.Y > body.Bottom) continue;
-                popupTargets.Add(new MaterialInteractionTarget(CompositePlacementKey(placement),
-                    placement.Rect));
-            }
-            MaterialTouch.Publish(this, popupTargets, TouchContext);
-            motion.Update([]);
-            return;
-        }
-        if (dropdownItem is not null) {
-            MaterialTouch.Publish(this, [], TouchContext);
-            motion.Update([]);
-            return;
-        }
+        AppendTabInteractions(targets, layout, includePins: true);
+        AppendRowInteractions(targets, layout, menu?.Current, includeFavorites: true);
+        MaterialTouch.Publish(this, targets, TouchContext);
+        motion.Update(targets);
+    }
+
+    private void AppendTabInteractions(List<MaterialInteractionTarget> targets, ModOptionsLayout layout,
+        bool includePins) {
+        if (tabs.Count == 0) return;
         List<int> visibleTabs = FilteredTabIndices();
         for (int position = 0; position < visibleTabs.Count; position++) {
             int index = visibleTabs[position];
@@ -435,39 +561,47 @@ public sealed partial class MaterialModOptions {
             if (rect.Bottom < layout.NavigationItems.Y || rect.Y > layout.NavigationItems.Bottom) continue;
             targets.Add(new MaterialInteractionTarget($"mod-options.tab.{tabs[index].Id}", rect,
                 Focused: index == selectedTab));
-            if (tabs[index].Pinnable) {
+            if (includePins && tabs[index].Pinnable) {
                 targets.Add(new MaterialInteractionTarget(TabPinKey(tabs[index]), TabPinRect(rect),
                     Focused: IsPinned(tabs[index])));
             }
         }
-        if (menu is not null && tabs.Count > 0) {
-            foreach (RowPlacement placement in RowPlacements(layout)) {
-                if (!placement.Item.Hoverable) continue;
-                if (placement.Rect.Bottom < layout.Rows.Y || placement.Rect.Y > layout.Rows.Bottom) continue;
+    }
+
+    private void AppendRowInteractions(List<MaterialInteractionTarget> targets, ModOptionsLayout layout,
+        TextMenu.Item? selected, bool includeFavorites) {
+        if (menu is null || tabs.Count == 0) return;
+        foreach (RowPlacement placement in RowPlacements(layout)) {
+            if (placement.Rect.Bottom < layout.Rows.Y || placement.Rect.Y > layout.Rows.Bottom) continue;
+            bool hoverable = placement.Item.Hoverable;
+            if (hoverable) {
                 targets.Add(new MaterialInteractionTarget(ItemKey(placement.Item), placement.Rect,
-                    Focused: menu.Current == placement.Item));
-                if (TryGetStringSetting(placement.Item, out StringSettingEntry? stringSetting)) {
-                    // Only touch input uses the "text" target.
-                    targets.Add(new MaterialInteractionTarget(ItemKey(placement.Item) + ".text",
-                        TextControlRect(PrimaryRect(placement)), TouchKind: "text",
-                        TouchText: stringSetting!.Value(),
-                        TouchMaxLength: stringSetting.MaxLength,
-                        TouchTextChanged: value => CommitStringSetting(stringSetting, value)));
-                }
-                if (TryGetOption(placement.Item, out OptionSnapshot touchOption)
-                    && touchOption.Kind == OptionKind.Range) {
-                    // Only real ranges get a slider gesture; an enum is also a TextMenu.Slider
-                    // in Everest, but it is rendered as a dropdown.
-                    targets.Add(new MaterialInteractionTarget(ItemKey(placement.Item) + ".touch-slider",
-                        SliderControlRect(PrimaryRect(placement)), TouchKind: "slider"));
-                }
-                if (CanFavorite(placement.Item)) {
-                    targets.Add(new MaterialInteractionTarget(FavoriteKey(placement.Item),
-                        FavoriteRect(PrimaryRect(placement)), Focused: IsFavorite(placement.Item)));
-                }
+                    Focused: selected == placement.Item));
+            }
+            if (TryGetDescriptionDetails(placement, layout.Rows.Width, out _, out MaterialRect detailsRect)) {
+                targets.Add(new MaterialInteractionTarget(DescriptionDetailsKey(placement.Item),
+                    detailsRect));
+            }
+            if (!hoverable) continue;
+            if (TryGetStringSetting(placement.Item, out StringSettingEntry? stringSetting)) {
+                // Only touch input uses the "text" target.
+                targets.Add(new MaterialInteractionTarget(ItemKey(placement.Item) + ".text",
+                    TextControlRect(PrimaryRect(placement)), TouchKind: "text",
+                    TouchText: stringSetting!.Value(),
+                    TouchMaxLength: stringSetting.MaxLength,
+                    TouchTextChanged: value => CommitStringSetting(stringSetting, value)));
+            }
+            if (TryGetOption(placement.Item, out OptionSnapshot touchOption)
+                && touchOption.Kind == OptionKind.Range) {
+                // Only real ranges get a slider gesture; an enum is also a TextMenu.Slider
+                // in Everest, but it is rendered as a dropdown.
+                targets.Add(new MaterialInteractionTarget(ItemKey(placement.Item) + ".touch-slider",
+                    SliderControlRect(PrimaryRect(placement)), TouchKind: "slider"));
+            }
+            if (includeFavorites && CanFavorite(placement.Item)) {
+                targets.Add(new MaterialInteractionTarget(FavoriteKey(placement.Item),
+                    FavoriteRect(PrimaryRect(placement)), Focused: IsFavorite(placement.Item)));
             }
         }
-        MaterialTouch.Publish(this, targets, TouchContext);
-        motion.Update(targets);
     }
 }

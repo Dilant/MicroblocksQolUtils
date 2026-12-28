@@ -70,28 +70,42 @@ public sealed partial class MaterialModOptions {
 
     private readonly record struct RowEntry(
         TextMenu.Item Item,
-        TextMenuExt.EaseInSubHeaderExt? Description
+        TextMenuExt.SubHeaderExt? Description
     );
 
     private readonly record struct RowPlacement(
         TextMenu.Item Item,
-        TextMenuExt.EaseInSubHeaderExt? Description,
+        TextMenuExt.SubHeaderExt? Description,
         MaterialRect Rect
     );
 
-    private readonly record struct CompositePlacement(
-        TextMenu.Item Container,
-        TextMenu.Item Item,
-        int Index,
-        MaterialRect Rect
+    private sealed class SubpageEntry(TextMenu.Item container) {
+        public TextMenu.Item Container { get; } = container;
+        public int Selection { get; set; } = -1;
+        public MaterialScrollController Scroll { get; } = new();
+        public TextEditBuffer Search { get; } = new("", SearchTextLimit);
+    }
+
+    private sealed class PendingReturn(Oui source, List<SubpageFrameSnapshot>? frames) {
+        public Oui Source { get; } = source;
+        public List<SubpageFrameSnapshot>? Frames { get; } = frames;
+    }
+
+    private readonly record struct SubpageFrameSnapshot(
+        int ContainerIndex,
+        int? OptionMenuIndex,
+        int Selection,
+        float ScrollOffset,
+        string SearchText
     );
 
-    private readonly record struct PopupDescriptionLayout(
-        TextMenuExt.EaseInSubHeaderExt Description,
-        List<string> Lines,
-        float Width,
-        float Height
-    );
+    private sealed class DescriptionOverlayState(
+        TextMenu.Item owner, TextMenuExt.SubHeaderExt description, List<string> lines) {
+        public TextMenu.Item Owner { get; } = owner;
+        public TextMenuExt.SubHeaderExt Description { get; } = description;
+        public List<string> Lines { get; } = lines;
+        public MaterialScrollController Scroll { get; } = new();
+    }
 
     private enum CloseDestination {
         None,
@@ -102,7 +116,8 @@ public sealed partial class MaterialModOptions {
     private enum SearchTarget {
         None,
         Tabs,
-        Settings
+        Settings,
+        Subpage
     }
 
     private readonly record struct ModOptionsLayout(
@@ -138,5 +153,54 @@ public sealed partial class MaterialModOptions {
 
         public MaterialRect Tab(int index, float scrollOffset) =>
             MaterialSplitPageLayout.Tab(NavigationItems, index, scrollOffset);
+
+        public MaterialRect SubpageBack => new(
+            ContentHeader.X,
+            ContentHeader.Center.Y - 22f,
+            116f,
+            44f
+        );
+
+        public MaterialRect SubpageVariant => new(
+            ContentHeader.Right - 340f,
+            ContentHeader.Center.Y - 23f,
+            340f,
+            46f
+        );
+
+        public MaterialRect SubpageVariantArrow(bool left) {
+            MaterialRect control = SubpageVariant;
+            return new(left ? control.X : control.Right - 44f, control.Y, 44f, control.Height);
+        }
+
+        public MaterialRect SubpageSearch(bool hasVariant) => new(
+            hasVariant ? SubpageVariant.X - 16f - 300f : ContentHeader.Right - 300f,
+            ContentHeader.Center.Y - 23f,
+            300f,
+            46f
+        );
+
+        public MaterialRect DescriptionOverlayPanel => Content.Inset(18f, 18f, 18f, 18f);
+
+        public MaterialRect DescriptionOverlayHeader => new(
+            DescriptionOverlayPanel.X + 28f,
+            DescriptionOverlayPanel.Y + 18f,
+            DescriptionOverlayPanel.Width - 128f,
+            56f
+        );
+
+        public MaterialRect DescriptionOverlayClose => new(
+            DescriptionOverlayPanel.Right - 68f,
+            DescriptionOverlayPanel.Y + 22f,
+            44f,
+            44f
+        );
+
+        public MaterialRect DescriptionOverlayBody => new(
+            DescriptionOverlayPanel.X + 32f,
+            DescriptionOverlayHeader.Bottom + 12f,
+            DescriptionOverlayPanel.Width - 64f,
+            DescriptionOverlayPanel.Bottom - (DescriptionOverlayHeader.Bottom + 12f) - 26f
+        );
     }
 }

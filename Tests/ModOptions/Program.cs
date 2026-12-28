@@ -11,6 +11,9 @@ void Check(bool condition, string message) {
 List<object> Entries(params (string Label, int Value)[] pairs) =>
     pairs.Select(pair => (object)Tuple.Create(pair.Label, pair.Value)).ToList();
 
+OptionShape Shape(bool isBool = false, bool isOnOff = false, bool isSlider = false,
+    bool isIntOption = false) => new(isBool, isOnOff, isSlider, isIntOption);
+
 foreach (string value in new[] {
              "0", "42", "-5", "+7", "1.5", "1,000", "1e3", "1x", "2×", "80%", "10 fps", "1.5 ms"
          }) {
@@ -24,29 +27,34 @@ foreach (string value in new[] {
 
 Check(OptionRules.EntryValue(Tuple.Create("label", 7)) is 7, "EntryValue should read Item2");
 
-Check(OptionRules.Classify(true, false, false, null, [], []) == OptionKind.Switch,
-    "bool option should be a switch");
-Check(OptionRules.Classify(false, false, false, null, ["Off", "On"], []) == OptionKind.Dropdown,
+Check(OptionRules.Classify(Shape(isBool: true, isOnOff: true), null, ["开", "关"], [])
+        == OptionKind.Switch,
+    "OnOff should always be a switch");
+Check(OptionRules.Classify(Shape(isBool: true), null, ["Off", "On"], []) == OptionKind.Switch,
+    "boolean option with standard labels should be a switch");
+Check(OptionRules.Classify(Shape(isBool: true), null, ["Fancy", "Subtle"], []) == OptionKind.Dropdown,
+    "boolean option with custom labels should be a dropdown");
+Check(OptionRules.Classify(Shape(), null, ["Off", "On"], []) == OptionKind.Dropdown,
     "non-int option should be a dropdown");
-Check(OptionRules.Classify(false, false, true, null, ["0", "1", "2"],
+Check(OptionRules.Classify(Shape(isIntOption: true), null, ["0", "1", "2"],
         Entries(("0", 0), ("1", 1), ("2", 2))) == OptionKind.Range,
     "consecutive numeric int option should be a range");
-Check(OptionRules.Classify(false, false, true, null, ["0", "5", "10"],
+Check(OptionRules.Classify(Shape(isIntOption: true), null, ["0", "5", "10"],
         Entries(("0", 0), ("5", 5), ("10", 10))) == OptionKind.Dropdown,
     "sparse int option should be a dropdown");
-Check(OptionRules.Classify(false, false, true, null, ["Low", "Mid", "High"],
+Check(OptionRules.Classify(Shape(isIntOption: true), null, ["Low", "Mid", "High"],
         Entries(("Low", 0), ("Mid", 1), ("High", 2))) == OptionKind.Dropdown,
     "named int option should be a dropdown");
-Check(OptionRules.Classify(false, true, true, null, ["0", "1", "2"],
+Check(OptionRules.Classify(Shape(isSlider: true, isIntOption: true), null, ["0", "1", "2"],
         Entries(("0", 0), ("1", 1), ("2", 2))) == OptionKind.Range,
     "numeric slider with an unknown backing should be a range");
-Check(OptionRules.Classify(false, true, true, false, ["Low", "Mid"],
+Check(OptionRules.Classify(Shape(isSlider: true, isIntOption: true), false, ["Low", "Mid"],
         Entries(("Low", 0), ("Mid", 1))) == OptionKind.Range,
     "int-backed slider should be a range");
-Check(OptionRules.Classify(false, true, true, true, ["0", "1", "2"],
+Check(OptionRules.Classify(Shape(isSlider: true, isIntOption: true), true, ["0", "1", "2"],
         Entries(("0", 0), ("1", 1), ("2", 2))) == OptionKind.Dropdown,
     "enum-backed slider should be a dropdown");
-Check(OptionRules.Classify(false, false, true, true, ["Low", "Mid"],
+Check(OptionRules.Classify(Shape(isIntOption: true), true, ["Low", "Mid"],
         Entries(("Low", 0), ("Mid", 1))) == OptionKind.Dropdown,
     "enum-backed int option should be a dropdown");
 
@@ -387,6 +395,108 @@ CheckUiText(UiText.Format("  ", "回退") == "回退",
 
 Console.WriteLine($"UiText tests passed ({uiTextAssertions} assertions)");
 
+int helperAssertions = 0;
+void CheckHelper(bool condition, string message) {
+    helperAssertions++;
+    if (!condition) throw new Exception(message);
+}
+
+Action<bool> userExit = _ => { };
+FakeOptionString fakeOptionString = new();
+CheckHelper(OptionStringCallbacks.UnwrapExit(fakeOptionString.Navigate, typeof(FakeOptionString)) is null,
+    "the default navigation delegate should be ignored");
+FakeOptionString.ExitWrapper exitWrapper = new() { OnExit = userExit };
+Action<bool> wrappedExit = exitWrapper.Invoke;
+CheckHelper(ReferenceEquals(
+        OptionStringCallbacks.UnwrapExit(wrappedExit, typeof(FakeOptionString)), userExit),
+    "the user exit callback should be unwrapped from its closure");
+Action<bool> staticExit = static _ => { };
+CheckHelper(ReferenceEquals(
+        OptionStringCallbacks.UnwrapExit(staticExit, typeof(FakeOptionString)), staticExit),
+    "an untargeted user exit callback should be kept");
+CheckHelper(OptionStringCallbacks.UnwrapExit(null, typeof(FakeOptionString)) is null,
+    "a missing exit callback should stay null");
+
+FakeItem ownerItem = new();
+FakeItem firstItem = new() { Description = new FakeDescription { Title = "first" } };
+FakeItem blankItem = new() { Description = new FakeDescription { Title = "  " } };
+FakeItem secondItem = new() { Description = new FakeDescription { Title = "second" } };
+FakeItem nextOwnerItem = new();
+FakeItem thirdItem = new() { Description = new FakeDescription { Title = "third" } };
+List<FakeItem> candidateItems = [
+    ownerItem, firstItem, blankItem, secondItem, nextOwnerItem, thirdItem
+];
+List<FakeDescription> Follow(FakeItem target) => OptionDescriptionCandidates.Following(
+    candidateItems, target, item => item.Description, description => description.Title);
+CheckHelper(Follow(ownerItem).Select(description => description.Title)
+        .SequenceEqual(["first", "second"]),
+    "blank descriptions should be skipped and non-descriptions should stop the scan");
+CheckHelper(Follow(nextOwnerItem).Select(description => description.Title)
+        .SequenceEqual(["third"]),
+    "descriptions should attach only to the preceding owner");
+candidateItems.Insert(1, new FakeItem { Description = new FakeDescription { Title = "inserted" } });
+CheckHelper(Follow(ownerItem).Select(description => description.Title)
+        .SequenceEqual(["inserted", "first", "second"]),
+    "inserting a middle item should be visible to the next lookup");
+firstItem.Description = new FakeDescription { Title = "replaced" };
+CheckHelper(Follow(ownerItem).Select(description => description.Title)
+        .SequenceEqual(["inserted", "replaced", "second"]),
+    "replacing a middle item should be visible to the next lookup");
+
+FakeDescription regularDescription = new() { IsSticky = true };
+FakeDescription newRegularDescription = new() { IsSticky = true };
+FakeDescription warningDescription = new() { IsWarning = true };
+DescriptionVisibilityTracker<FakeDescription> tracker = new();
+bool Controlled(FakeDescription _) => true;
+bool IsWarning(FakeDescription description) => description.IsWarning;
+bool IsSticky(FakeDescription description) => description.IsSticky;
+bool FadeVisible(FakeDescription description) => description.FadeVisible;
+
+CheckHelper(!tracker.ShouldProbe(true, false, false, true, 1000),
+    "the first observation of a regular description should defer its probe");
+CheckHelper(tracker.ShouldProbe(true, false, false, true, 1016),
+    "the deferred regular description probe should run once");
+regularDescription.FadeVisible = true;
+tracker.Observe([regularDescription], false, probed: true, Controlled, IsWarning, IsSticky, FadeVisible);
+CheckHelper(ReferenceEquals(tracker.Sticky, regularDescription),
+    "the visible regular description should become sticky");
+regularDescription.FadeVisible = false;
+CheckHelper(!tracker.ShouldProbe(true, false, false, true, 5000),
+    "leaving a row should not probe regular descriptions again");
+tracker.Observe([regularDescription], false, probed: false, Controlled, IsWarning, IsSticky, FadeVisible);
+CheckHelper(ReferenceEquals(tracker.Sticky, regularDescription),
+    "the sticky description should survive OnLeave");
+regularDescription.FadeVisible = false;
+newRegularDescription.FadeVisible = true;
+tracker.Observe([regularDescription, newRegularDescription], true, probed: false,
+    Controlled, IsWarning, IsSticky, FadeVisible);
+CheckHelper(ReferenceEquals(tracker.Sticky, newRegularDescription),
+    "a visible description for the new value should replace sticky");
+
+tracker.Reset();
+CheckHelper(!tracker.ShouldProbe(true, false, true, false, 1000),
+    "warning probes should wait one frame before the first probe");
+CheckHelper(tracker.ShouldProbe(true, false, true, false, 1016),
+    "the deferred warning probe should run once");
+warningDescription.FadeVisible = true;
+tracker.Observe([warningDescription], false, probed: true, Controlled, IsWarning, IsSticky, FadeVisible);
+CheckHelper(tracker.Active.Contains(warningDescription),
+    "a visible warning should become active");
+CheckHelper(!tracker.ShouldProbe(true, false, true, false, 1515),
+    "warning probes should respect the probe interval");
+CheckHelper(tracker.ShouldProbe(true, false, true, false, 1516),
+    "warning probes should run after the interval");
+CheckHelper(!tracker.ShouldProbe(true, true, true, false, 10_000),
+    "the selected row should not be warning-probed");
+CheckHelper(!tracker.ShouldProbe(true, false, true, false, 2015),
+    "warning probes should throttle after a probe");
+warningDescription.FadeVisible = false;
+tracker.Observe([warningDescription], false, probed: true, Controlled, IsWarning, IsSticky, FadeVisible);
+CheckHelper(!tracker.Active.Contains(warningDescription),
+    "a hidden warning should be removed after a probe");
+
+Console.WriteLine($"Option helper tests passed ({helperAssertions} assertions)");
+
 enum TestMode {
     Off,
     On,
@@ -405,4 +515,24 @@ sealed class PropertyHolder {
     public PropertyInfo? EnumProperty;
     public PropertyInfo? IntProperty;
     public void Apply(int value) { }
+}
+
+sealed class FakeOptionString {
+    public void Navigate(bool value) { _ = value; }
+
+    public sealed class ExitWrapper {
+        public Action<bool>? OnExit;
+        public void Invoke(bool value) => OnExit?.Invoke(value);
+    }
+}
+
+sealed class FakeDescription {
+    public string Title = "";
+    public bool IsWarning;
+    public bool IsSticky;
+    public bool FadeVisible;
+}
+
+sealed class FakeItem {
+    public FakeDescription? Description;
 }
