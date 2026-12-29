@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Source/ModOptions/OptionRules.cs" Link="OptionRules.cs" />
+    <Compile Include="../../Source/ModOptions/OptionBindingRules.cs" Link="OptionBindingRules.cs" />
     <Compile Include="../../Source/ModOptions/OptionDescriptionCandidates.cs" Link="OptionDescriptionCandidates.cs" />
     <Compile Include="../../Source/ModOptions/DescriptionVisibilityTracker.cs" Link="DescriptionVisibilityTracker.cs" />
     <Compile Include="../../Source/ModOptions/OptionStringCallbacks.cs" Link="OptionStringCallbacks.cs" />

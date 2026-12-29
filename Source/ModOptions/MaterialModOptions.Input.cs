@@ -129,6 +129,7 @@ public sealed partial class MaterialModOptions {
             return;
         }
         if (TryGetStringSetting(item, out StringSettingEntry? setting)) {
+            ArmStringSettingExit(setting!);
             OpenStringEditor(setting!, allowGameKeyboard);
             return;
         }
@@ -262,7 +263,10 @@ public sealed partial class MaterialModOptions {
             OpenSubpage(item);
         } else if (TryGetStringSetting(item, out StringSettingEntry? setting)) {
             // Touch uses the published "text" target; desktop mouse edits in place.
-            if (!MaterialTouch.Connected) OpenStringEditor(setting!, allowGameKeyboard: false);
+            if (!MaterialTouch.Connected) {
+                ArmStringSettingExit(setting!);
+                OpenStringEditor(setting!, allowGameKeyboard: false);
+            }
         } else {
             ActivateItem(item);
         }
@@ -589,7 +593,11 @@ public sealed partial class MaterialModOptions {
                     TextControlRect(PrimaryRect(placement)), TouchKind: "text",
                     TouchText: stringSetting!.Value(),
                     TouchMaxLength: stringSetting.MaxLength,
-                    TouchTextChanged: value => CommitStringSetting(stringSetting, value)));
+                    TouchTextChanged: value => {
+                        ArmStringSettingExit(stringSetting);
+                        if (CommitStringSetting(stringSetting, value))
+                            NotifyStringEditorExit(stringSetting, true);
+                    }));
             }
             if (TryGetOption(placement.Item, out OptionSnapshot touchOption)
                 && touchOption.Kind == OptionKind.Range) {

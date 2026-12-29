@@ -50,7 +50,7 @@ internal sealed partial class TextEntryOverlay : Entity {
     private readonly int maxLength;
     private readonly int minLength;
     private readonly Func<string, bool> commit;
-    private readonly Action closed;
+    private readonly Action<bool> closed;
     private readonly MaterialPalette palette = MaterialPalette.FromSeed(new Color(126, 99, 184));
 
     private TextEditBuffer edit;
@@ -97,7 +97,7 @@ internal sealed partial class TextEntryOverlay : Entity {
         int maxLength,
         int minLength,
         Func<string, bool> commit,
-        Action closed
+        Action<bool> closed
     ) {
         this.title = title;
         this.maxLength = Math.Max(1, maxLength);
@@ -316,18 +316,18 @@ internal sealed partial class TextEntryOverlay : Entity {
             Audio.Play("event:/ui/main/button_invalid");
             return;
         }
-        Close();
+        Close(accepted: true);
     }
 
     private void Cancel() {
         Audio.Play("event:/ui/main/button_back");
-        Close();
+        Close(accepted: false);
     }
 
-    private void Close() {
+    private void Close(bool accepted) {
         if (!opened) return;
         opened = false;
-        closed();
+        closed(accepted);
         RemoveSelf();
     }
 

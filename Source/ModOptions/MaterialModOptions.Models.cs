@@ -25,7 +25,8 @@ public sealed partial class MaterialModOptions {
         Func<string> getter,
         Action<string> setter,
         int minLength,
-        int maxLength
+        int maxLength,
+        Action<bool>? onExit
     ) {
         public string DisplayName { get; } = displayName;
         public TextMenu.Item Item { get; } = item;
@@ -33,6 +34,8 @@ public sealed partial class MaterialModOptions {
         public Action<string> Setter { get; } = setter;
         public int MinLength { get; } = minLength;
         public int MaxLength { get; } = maxLength;
+        public Action<bool>? DefaultExit { get; set; } = onExit;
+        public Action<bool>? OnExit { get; set; } = onExit;
 
         public string Value() => Getter();
     }
@@ -93,6 +96,7 @@ public sealed partial class MaterialModOptions {
 
     private readonly record struct SubpageFrameSnapshot(
         int ContainerIndex,
+        string? ContainerLabel,
         int? OptionMenuIndex,
         int Selection,
         float ScrollOffset,

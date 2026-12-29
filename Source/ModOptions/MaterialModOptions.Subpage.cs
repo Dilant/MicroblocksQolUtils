@@ -339,8 +339,12 @@ public sealed partial class MaterialModOptions {
             int? optionMenuIndex = entry.Container is TextMenuExt.OptionSubMenu optionSubMenu
                 ? optionSubMenu.MenuIndex
                 : null;
+            string? containerLabel = TryGetLabel(entry.Container, out string containerLabelText)
+                ? containerLabelText
+                : null;
             frames.Add(new SubpageFrameSnapshot(
                 containerIndex,
+                containerLabel,
                 optionMenuIndex,
                 entry.Selection,
                 entry.Scroll.Offset,
@@ -355,12 +359,8 @@ public sealed partial class MaterialModOptions {
         int tabIndex = Math.Clamp(selectedTab, 0, tabs.Count - 1);
         List<TextMenu.Item> parentItems = tabs[tabIndex].Items;
         foreach (SubpageFrameSnapshot frame in frames) {
-            if (frame.ContainerIndex < 0 || frame.ContainerIndex >= parentItems.Count) {
-                CloseSubpage(playSound: false);
-                return;
-            }
-            TextMenu.Item container = parentItems[frame.ContainerIndex];
-            if (!IsCompositeMenu(container)) {
+            TextMenu.Item? container = ResolveSubpageContainer(parentItems, frame);
+            if (container is null) {
                 CloseSubpage(playSound: false);
                 return;
             }
@@ -386,6 +386,34 @@ public sealed partial class MaterialModOptions {
         foreach (SubpageEntry entry in subpageStack) {
             if (SelectedSubpageItem(entry) is { } selected) selected.OnEnter?.Invoke();
         }
+    }
+
+    private static TextMenu.Item? ResolveSubpageContainer(IReadOnlyList<TextMenu.Item> parentItems,
+        SubpageFrameSnapshot frame) {
+        if (frame.ContainerIndex >= 0 && frame.ContainerIndex < parentItems.Count) {
+            TextMenu.Item candidate = parentItems[frame.ContainerIndex];
+            if (IsCompositeMenu(candidate)
+                && (frame.ContainerLabel is null
+                    || (TryGetLabel(candidate, out string label)
+                        && string.Equals(label, frame.ContainerLabel, StringComparison.Ordinal))))
+                return candidate;
+        }
+        if (frame.ContainerLabel is null) return null;
+        int nearestIndex = -1;
+        int bestDistance = int.MaxValue;
+        for (int position = 0; position < parentItems.Count; position++) {
+            TextMenu.Item candidate = parentItems[position];
+            if (!IsCompositeMenu(candidate)) continue;
+            if (!TryGetLabel(candidate, out string label)
+                || !string.Equals(label, frame.ContainerLabel, StringComparison.Ordinal)) continue;
+            int distance = Math.Abs(position - frame.ContainerIndex);
+            if (distance < bestDistance
+                || (distance == bestDistance && position > nearestIndex)) {
+                bestDistance = distance;
+                nearestIndex = position;
+            }
+        }
+        return nearestIndex >= 0 ? parentItems[nearestIndex] : null;
     }
 
     private static int ValidateRestoredSelection(SubpageEntry entry, List<TextMenu.Item> items,

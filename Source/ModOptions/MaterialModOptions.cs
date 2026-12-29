@@ -92,6 +92,7 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
     private int savedItemOrdinal = -1;
     private TextMenu.Item? dropdownItem;
     private TextMenu.Item? draggedSlider;
+    private bool pendingMenuRebuild;
     private DescriptionOverlayState? descriptionOverlay;
     private int keyboardSliderDirection;
     private float keyboardSliderHold;
@@ -111,6 +112,7 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
     private readonly List<(Entity Entity, bool Visible)> hiddenOverlays = [];
     private readonly Dictionary<TextMenu.Item, StringSettingEntry> stringSettings = [];
     private TextEntryOverlay? textEntry;
+    private StringSettingEntry? textEntrySetting;
     private StringSettingEntry? inlineEditing;
     private TextEditBuffer? inlineText;
     private string inlineIme = "";
@@ -230,7 +232,7 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
     public override void Removed(Scene scene) {
         if (ReferenceEquals(activeLevelPage, this)) activeLevelPage = null;
         SetSearchTarget(SearchTarget.None);
-        EndInlineEdit();
+        CancelInlineEdit(playSound: false);
         CloseTextEntry();
         DetachMenu();
         if (pauseLevel is not null) pauseLevel.AllowHudHide = oldAllowHudHide;
@@ -286,7 +288,12 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
             menu.Focused = false;
             return;
         }
-        if (textEntry is { Scene: null }) textEntry = null;
+        if (textEntry is { Scene: null }) {
+            StringSettingEntry? orphan = textEntrySetting;
+            textEntry = null;
+            textEntrySetting = null;
+            if (orphan is not null) NotifyStringEditorExit(orphan, false);
+        }
         if (textEntry is not null) {
             // The text prompt owns input now.
             menu.Focused = false;
@@ -302,6 +309,12 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
             }
             // Handle the closing click below so the highlight follows the pointer this frame.
             skipClickAfterInlineExit = true;
+        }
+        if (pendingMenuRebuild && inlineEditing is null && textEntry is null) {
+            pendingMenuRebuild = false;
+            RebuildMenuPreservingState();
+            layout = ModOptionsLayout.Create(1f - Ease.CubeOut(ease));
+            UpdateInteractions(layout);
         }
         bool acceptsInput = pauseLevel is not null || Selected && Focused;
         if (descriptionOverlay is not null) {
@@ -512,12 +525,18 @@ public sealed partial class MaterialModOptions : Oui, IMaterialAcrylicPage, IMat
         } else if (next is OuiModOptionString optionString
             && MicroblocksQolUtilsModule.Settings.ReplaceEverestModOptions
             && self.GetUI<MaterialModOptions>() is { } page
-            && page.Selected && page.Visible
-            && page.BeginStringEntry(optionString)) {
-            // Show the in-game text prompt instead of Everest's page.
-            return EmptyRoutine();
+            && page.Selected && page.Visible) {
+            // GotoRoutine is constructed before the caller runs Init, so the request
+            // fields are only populated once this coroutine starts.
+            return DeferredStringEntry(orig, self, page, optionString);
         }
         return orig(self, next);
+    }
+
+    private static IEnumerator DeferredStringEntry(GotoRoutineOrig orig, Overworld self,
+        MaterialModOptions page, OuiModOptionString optionString) {
+        if (page.BeginStringEntry(optionString)) yield break;
+        yield return orig(self, optionString);
     }
 
     private static IEnumerator EmptyRoutine() {

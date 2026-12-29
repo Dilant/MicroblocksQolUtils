@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Celeste;
 using Celeste.Mod.MicroblocksQolUtils;
 
@@ -497,6 +498,107 @@ CheckHelper(!tracker.Active.Contains(warningDescription),
 
 Console.WriteLine($"Option helper tests passed ({helperAssertions} assertions)");
 
+int bindingAssertions = 0;
+void CheckBinding(bool condition, string message) {
+    bindingAssertions++;
+    if (!condition) throw new Exception(message);
+}
+
+CheckBinding(OptionBindingRules.NormalizeModName("  Mod\tName  ") == "modname",
+    "mod names should ignore case and whitespace");
+CheckBinding(OptionBindingRules.NormalizeModName("   ") == "",
+    "blank mod names should normalize to empty");
+
+BindingSettings bindingSettings = new() { Value = "seed" };
+PropertyInfo valueProperty = typeof(BindingSettings).GetProperty(nameof(BindingSettings.Value))!;
+int maxValueLength = 24;
+int minValueLength = 1;
+Action propertyBinding = () => {
+    valueProperty.SetValue(bindingSettings, new string('x', maxValueLength));
+    _ = minValueLength;
+};
+int? boundMax = null;
+int? boundMin = null;
+CheckBinding(OptionBindingRules.TryFindPropertyBinding(propertyBinding.Target!,
+        out PropertyInfo? boundProperty, out object? boundTarget,
+        ref boundMax, ref boundMin),
+    "a compiler-generated closure capturing a PropertyInfo should bind");
+CheckBinding(boundProperty == valueProperty,
+    "the captured PropertyInfo should be returned");
+CheckBinding(ReferenceEquals(boundTarget, bindingSettings),
+    "the captured settings target should be returned");
+CheckBinding(boundMax == 24 && boundMin == 1,
+    "captured string bounds should be read from the closure");
+
+OuterNestedClosure nested = new(
+    new NestedFailureClosure(),
+    new NestedPropertyClosure { Property = valueProperty, Target = bindingSettings });
+int? nestedMax = null;
+int? nestedMin = null;
+CheckBinding(OptionBindingRules.TryFindPropertyBinding(nested,
+        out PropertyInfo? nestedProperty, out object? nestedTarget,
+        ref nestedMax, ref nestedMin),
+    "nested closures capturing a PropertyInfo should bind");
+CheckBinding(nestedProperty == valueProperty && ReferenceEquals(nestedTarget, bindingSettings),
+    "the nested property and target should be returned");
+CheckBinding(nestedMax is null,
+    "bounds from a failed nested closure should not leak");
+
+CallbackBindingClosure callback = new();
+callback.OnChange = callback.ApplyFirst;
+callback.OnExit = callback.Exit;
+CheckBinding(OptionBindingRules.TryResolveCallbackBinding(callback, "Option: alpha",
+        out MethodInfo? callbackApply, out FieldInfo? callbackField, out MethodInfo? callbackExit,
+        out int? callbackMax, out int? callbackMin),
+    "callback closures should resolve to the matching callback method");
+CheckBinding(callbackApply!.Name == nameof(CallbackBindingClosure.ApplyFirst),
+    "the apply method should match the captured delegate field");
+CheckBinding(callbackField!.Name == "first",
+    "the written string field should be identified");
+CheckBinding(callbackExit!.Name == nameof(CallbackBindingClosure.Exit),
+    "the exit method should match the captured delegate field");
+CheckBinding(callbackMax == 20 && callbackMin == 3,
+    "callback closures should expose captured string bounds");
+
+CallbackBindingClosure ambiguous = new() { first = "same", second = "same" };
+CheckBinding(!OptionBindingRules.TryResolveCallbackBinding(ambiguous, "Option: same",
+        out _, out _, out _, out _, out _),
+    "multiple matching callback methods without delegate hints should be rejected");
+ambiguous.OnChange = ambiguous.ApplySecond;
+ambiguous.OnExit = ambiguous.ExitOther;
+CheckBinding(OptionBindingRules.TryResolveCallbackBinding(ambiguous, "Option: same",
+        out MethodInfo? ambiguousApply, out FieldInfo? ambiguousField, out MethodInfo? ambiguousExit,
+        out _, out _),
+    "delegate fields should disambiguate callback methods");
+CheckBinding(ambiguousApply!.Name == nameof(CallbackBindingClosure.ApplySecond)
+        && ambiguousField!.Name == "second"
+        && ambiguousExit!.Name == nameof(CallbackBindingClosure.ExitOther),
+    "the disambiguated callback binding should use the delegate's method");
+
+MethodInfo compareMethod = typeof(CallbackBindingClosure).GetMethod(
+    nameof(CallbackBindingClosure.ApplyAfterCompare))!;
+List<FieldInfo> compareFields = OptionBindingRules.FindWrittenStringFields(
+    compareMethod, typeof(CallbackBindingClosure));
+CheckBinding(compareFields.Any(field => field.Name == "first"),
+    "IL scanning should pass two-byte opcodes and find the written field");
+
+MethodInfo switchMethod = typeof(CallbackBindingClosure).GetMethod(
+    nameof(CallbackBindingClosure.ApplyAfterSwitch))!;
+List<FieldInfo> switchFields = OptionBindingRules.FindWrittenStringFields(
+    switchMethod, typeof(CallbackBindingClosure));
+CheckBinding(switchFields.Any(field => field.Name == "first")
+        && switchFields.Any(field => field.Name == "second"),
+    "IL scanning should handle switch operands and collect every written field");
+
+MethodInfo bothMethod = typeof(CallbackBindingClosure).GetMethod(
+    nameof(CallbackBindingClosure.ApplyBoth))!;
+List<FieldInfo> bothFields = OptionBindingRules.FindWrittenStringFields(
+    bothMethod, typeof(CallbackBindingClosure));
+CheckBinding(bothFields.Count == 2,
+    "every written string field should be reported");
+
+Console.WriteLine($"Option binding tests passed ({bindingAssertions} assertions)");
+
 enum TestMode {
     Off,
     On,
@@ -535,4 +637,64 @@ sealed class FakeDescription {
 
 sealed class FakeItem {
     public FakeDescription? Description;
+}
+
+sealed class BindingSettings {
+    public string Value { get; set; } = "";
+}
+
+[CompilerGenerated]
+sealed class NestedFailureClosure {
+    public int maxValueLength = 99;
+}
+
+[CompilerGenerated]
+sealed class NestedPropertyClosure {
+    public PropertyInfo? Property;
+    public BindingSettings? Target;
+}
+
+[CompilerGenerated]
+sealed class OuterNestedClosure(NestedFailureClosure? first, NestedPropertyClosure? second) {
+    public NestedFailureClosure? First = first;
+    public NestedPropertyClosure? Second = second;
+}
+
+[CompilerGenerated]
+sealed class CallbackBindingClosure {
+    public string first = "alpha";
+    public string second = "beta";
+    public int maxValueLength = 20;
+    public int minValueLength = 3;
+    public Action<string>? OnChange;
+    public Action<bool>? OnExit;
+
+    public void ApplyFirst(string value) => first = value;
+
+    public void ApplySecond(string value) => second = value;
+
+    public void ApplyBoth(string value) {
+        first = value;
+        second = value;
+    }
+
+    public void ApplyAfterCompare(string value) {
+        if (value == null) return;
+        first = value;
+    }
+
+    public void ApplyAfterSwitch(string value) {
+        switch (value.Length) {
+            case 0: first = value; break;
+            case 1: second = value; break;
+            case 2: first = value; break;
+            case 3: second = value; break;
+            case 4: first = value; break;
+            default: second = value; break;
+        }
+    }
+
+    public void Exit(bool confirmed) => _ = confirmed;
+
+    public void ExitOther(bool confirmed) => _ = confirmed;
 }

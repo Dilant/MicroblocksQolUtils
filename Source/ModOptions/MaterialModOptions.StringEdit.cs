@@ -29,7 +29,7 @@ public sealed partial class MaterialModOptions {
     }
 
     private void BeginInlineEdit(StringSettingEntry setting) {
-        if (inlineEditing is not null) EndInlineEdit();
+        if (inlineEditing is not null) CancelInlineEdit(playSound: false);
         CloseDropdown(playSound: false);
         inlineEditing = setting;
         inlineText = new TextEditBuffer(setting.Value(), setting.MaxLength);
@@ -149,6 +149,7 @@ public sealed partial class MaterialModOptions {
             return false;
         }
         EndInlineEdit();
+        NotifyStringEditorExit(setting, true);
         Audio.Play("event:/ui/main/button_select");
         return true;
     }
@@ -169,9 +170,11 @@ public sealed partial class MaterialModOptions {
         _ => null
     };
 
-    private void CancelInlineEdit() {
+    private void CancelInlineEdit(bool playSound = true) {
+        StringSettingEntry? setting = inlineEditing;
         EndInlineEdit();
-        Audio.Play("event:/ui/main/button_back");
+        if (setting is not null) NotifyStringEditorExit(setting, false);
+        if (playSound) Audio.Play("event:/ui/main/button_back");
     }
 
     private void EndInlineEdit() {
@@ -207,14 +210,17 @@ public sealed partial class MaterialModOptions {
         CloseDropdown(playSound: false);
         Audio.Play("event:/ui/main/savefile_rename_start");
         menu.Focused = false;
+        textEntrySetting = setting;
         textEntry = new TextEntryOverlay(
             setting.DisplayName,
             setting.Value(),
             setting.MaxLength,
             setting.MinLength,
             value => CommitStringSetting(setting, value),
-            () => {
+            accepted => {
                 textEntry = null;
+                if (ReferenceEquals(textEntrySetting, setting)) textEntrySetting = null;
+                NotifyStringEditorExit(setting, accepted);
                 if (menu is not null)
                     menu.Focused = subpageStack.Count == 0 && searchTarget == SearchTarget.None;
             }
@@ -232,9 +238,29 @@ public sealed partial class MaterialModOptions {
         }
     }
 
+    private static void ArmStringSettingExit(StringSettingEntry setting) {
+        if (setting.OnExit is null) setting.OnExit = setting.DefaultExit;
+    }
+
+    private static void NotifyStringEditorExit(StringSettingEntry setting, bool confirmed) {
+        Action<bool>? exit = setting.OnExit;
+        setting.OnExit = null;
+        if (exit is null) return;
+        try {
+            exit(confirmed);
+        } catch (Exception exception) {
+            Logger.LogDetailed(exception, "MicroblocksQolUtils/MaterialModOptions");
+        }
+    }
+
     private void CloseTextEntry() {
-        textEntry?.RemoveSelf();
-        textEntry = null;
+        StringSettingEntry? setting = textEntry is not null ? textEntrySetting : null;
+        textEntrySetting = null;
+        if (textEntry is not null) {
+            textEntry.RemoveSelf();
+            textEntry = null;
+        }
+        if (setting is not null) NotifyStringEditorExit(setting, false);
     }
 
     /// <summary>
@@ -246,6 +272,9 @@ public sealed partial class MaterialModOptions {
             ? SelectedSubpageItem(subpageStack[^1])
             : menu.Current;
         if (item is null || item.Disabled) return false;
+        Action<bool>? exit = OptionStringCallbacks.UnwrapExit(
+            stringExitField?.GetValue(optionString) as Action<bool>,
+            typeof(OuiModOptionString));
         if (!stringSettings.TryGetValue(item, out StringSettingEntry? entry)) {
             string initial = optionString.StartingValue ?? "";
             string label = item is TextMenu.Button button
@@ -253,9 +282,6 @@ public sealed partial class MaterialModOptions {
                 : TryGetLabel(item, out string itemLabel) ? itemLabel : "";
             string displayName = DisplayNameFromLabel(label, initial);
             Action<string>? apply = stringValueChangeField?.GetValue(optionString) as Action<string>;
-            Action<bool>? exit = OptionStringCallbacks.UnwrapExit(
-                stringExitField?.GetValue(optionString) as Action<bool>,
-                typeof(OuiModOptionString));
             string current = initial;
             int maxLength = optionString.MaxValueLength > 0
                 ? optionString.MaxValueLength
@@ -264,14 +290,18 @@ public sealed partial class MaterialModOptions {
             entry = new StringSettingEntry(displayName, item,
                 () => current,
                 value => {
+                    bool changed = !string.Equals(current, value, StringComparison.Ordinal);
                     current = value;
                     apply?.Invoke(value);
-                    exit?.Invoke(true);
                     if (item is TextMenu.Button target)
                         target.Label = Relabel(target.Label, displayName, value);
+                    if (changed) pendingMenuRebuild = true;
                 },
-                minLength, maxLength);
+                minLength, maxLength, exit);
             stringSettings[item] = entry;
+        } else {
+            entry.OnExit = exit;
+            if (exit is not null) entry.DefaultExit = exit;
         }
         // Drop the exit handlers; this request never enters the Oui.
         stringValueChangeField?.SetValue(optionString, null);

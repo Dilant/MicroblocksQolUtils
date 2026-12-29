@@ -9,6 +9,9 @@ namespace Celeste.Mod.MicroblocksQolUtils;
 
 public sealed partial class MaterialModOptions {
     private static readonly ConditionalWeakTable<Type, FadeVisibleMember> fadeVisibleMembers = new();
+    private static readonly FieldInfo? easeInUneasedAlphaField =
+        typeof(TextMenuExt.EaseInSubHeaderExt).GetField("uneasedAlpha",
+            BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly ConditionalWeakTable<TextMenu.Item, DynamicDescriptionCache>
         dynamicDescriptionCaches = new();
     private static readonly ConditionalWeakTable<TextMenu.Item, WarningStateCache>
@@ -234,25 +237,37 @@ public sealed partial class MaterialModOptions {
             description = null;
             return false;
         }
-        Type type = item.GetType();
-        if (!fadeVisibleMembers.TryGetValue(type, out FadeVisibleMember? entry)) {
-            MemberInfo? member = (MemberInfo?)type.GetProperty("FadeVisible",
-                    BindingFlags.Instance | BindingFlags.Public)
-                ?? type.GetField("FadeVisible", BindingFlags.Instance | BindingFlags.Public);
-            if (member is PropertyInfo property && property.PropertyType != typeof(bool)) member = null;
-            else if (member is FieldInfo field && field.FieldType != typeof(bool)) member = null;
-            entry = new FadeVisibleMember(member);
-            fadeVisibleMembers.Add(type, entry);
-        }
+        FadeVisibleMember entry = FadeVisibleMemberFor(item.GetType());
         description = entry.Member is null ? null : subHeaderExt;
         return entry.Member is not null;
     }
 
+    private static FadeVisibleMember FadeVisibleMemberFor(Type type) =>
+        fadeVisibleMembers.GetValue(type, static candidateType => {
+            MemberInfo? member = (MemberInfo?)candidateType.GetProperty("FadeVisible",
+                    BindingFlags.Instance | BindingFlags.Public)
+                ?? candidateType.GetField("FadeVisible", BindingFlags.Instance | BindingFlags.Public);
+            if (member is PropertyInfo property && property.PropertyType != typeof(bool)) member = null;
+            else if (member is FieldInfo field && field.FieldType != typeof(bool)) member = null;
+            return new FadeVisibleMember(member);
+        });
+
+    private static void SetDescriptionVisibleNow(TextMenuExt.SubHeaderExt description) {
+        if (!DescriptionFadeVisible(description)) return;
+        description.Alpha = 1f;
+        if (description is TextMenuExt.EaseInSubHeaderExt easeIn) {
+            easeInUneasedAlphaField?.SetValue(easeIn, 1f);
+            return;
+        }
+        FadeVisibleMember entry = FadeVisibleMemberFor(description.GetType());
+        if (entry.Member is PropertyInfo property) property.SetValue(description, true);
+        else if (entry.Member is FieldInfo field) field.SetValue(description, true);
+    }
+
     private static bool DescriptionFadeVisible(TextMenuExt.SubHeaderExt description) {
         if (description is TextMenuExt.EaseInSubHeaderExt easeIn) return easeIn.FadeVisible;
-        Type type = description.GetType();
-        if (!fadeVisibleMembers.TryGetValue(type, out FadeVisibleMember? entry)
-            || entry.Member is not { } member) return true;
+        FadeVisibleMember entry = FadeVisibleMemberFor(description.GetType());
+        if (entry.Member is not { } member) return true;
         try {
             object? value = member is PropertyInfo property
                 ? property.GetValue(description)
